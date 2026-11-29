@@ -99,15 +99,20 @@ jobs:
 
             | File | Description | Size |
             |------|-------------|------|
-            | `luanti-5.12.0-1.aarch64.rpm` | Luanti 5.12.0 game engine (client) — SDL2/Wayland, OpenGL ES 2 | 7.5 MB |
-            | `harbour-voxelibre-0.92.3-1.noarch.rpm` | VoxeLibre 0.92.3 game data + launcher + icons | 75 MB |
+            | `luanti-5.12.0-*.aarch64.rpm` | Luanti 5.12.0 game engine (client) — SDL2/Wayland, OpenGL ES 2 | ~8 MB |
+            | `harbour-voxelibre-0.92.3-*.noarch.rpm` | VoxeLibre 0.92.3 game data + launcher + icons | ~75 MB |
 
             ## Installation on device
 
             ```sh
             # Copy both RPMs to the phone (USB, scp, etc.), then:
-            devel-su pkcon install-local luanti-5.12.0-1.aarch64.rpm harbour-voxelibre-0.92.3-1.noarch.rpm
+            devel-su rpm -Uvh --replacepkgs luanti-*.aarch64.rpm harbour-voxelibre-*.noarch.rpm
+            # (--replacepkgs så en ny release også overskriver samme versionsnummer;
+            #  alternativt: devel-su pkcon install-local <begge .rpm-filer>)
             ```
+
+            Or skip the copy entirely — one command on the phone installs the
+            latest release by itself (see `scripts/install.sh` / `scripts/on-device-check.sh`).
 
             The VoxeLibre icon appears in the app grid. On first start the launcher creates a phone-friendly `minetest.conf` in `~/.local/share/luanti/` with GLES2 renderer, fullscreen, and touch controls enabled.
 

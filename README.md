@@ -16,15 +16,18 @@ engine. This repository therefore produces two RPMs:
 
 1. Enable "allow untrusted software" in **Settings → System → Security**
    (or install [Storeman](https://openrepos.net/content/feeruvang/storeman)).
-2. Copy both RPMs to the phone and install them (order matters: engine first):
+2. Copy both RPMs to the phone and install them. Use `rpm --replacepkgs` so a
+   new release also replaces an installed build with the same version number
+   (`pkcon install-local` alone would report "already installed" and keep the
+   old binary):
 
    ```sh
-   devel-su pkcon install-local luanti-5.12.0-1.aarch64.rpm
-   devel-su pkcon install-local harbour-voxelibre-0.92.3-1.noarch.rpm
+   devel-su rpm -Uvh --replacepkgs luanti-*.aarch64.rpm harbour-voxelibre-*.noarch.rpm
+   # fallback: devel-su pkcon install-local <begge .rpm-filer>
    ```
 
    Or from the CI artifacts / a release: download both `.rpm` files and install
-   them the same way.
+   them the same way — or just use the one-command installer below.
 3. Start **VoxeLibre** from the app grid. On first start the launcher creates
    `~/.local/share/luanti/minetest.conf` with GLES2/fullscreen/touch defaults.
    Worlds, screenshots and settings live in `~/.local/share/luanti/`.
@@ -49,13 +52,18 @@ curl -fsSL https://raw.githubusercontent.com/storefyr/Kubbi/main/scripts/on-devi
 ```
 
 The scripts re-exec themselves with stdin from `/dev/tty`, so `devel-su` can
-still ask for the password even when piped (`curl | sh`). SFOS has no
-`timeout` command, so the check runs the game in the background and kills it
-after `RUN_SECS` seconds. PASS requires the process to survive the whole run
-with no crash markers and the world to be joined; the report is also saved on
-the device at `/tmp/voxelibre-check-rapport.txt`, and the exit code is 0 only
-on PASS (so it can gate CI). `tools/collect-crash-logs.sh` remains available
-for deeper crash diagnostics (gdb backtrace + Mali dmesg lines).
+still ask for the password even when piped (`curl | sh`); if the piped copy
+was truncated by a bad connection, the script re-downloads a complete copy
+(EOF marker check) and aborts safely instead of running a broken script.
+Installs use `rpm -Uvh --replacepkgs` so re-releases with the same package
+version still replace the old binary, and `rpm -q` verifies afterwards that
+both packages really are installed. SFOS has no `timeout` command, so the
+check runs the game in the background and kills it after `RUN_SECS` seconds.
+PASS requires the process to survive the whole run with no crash markers and
+the world to be joined; the report is also saved on the device at
+`/tmp/voxelibre-check-rapport.txt`, and the exit code is 0 only on PASS (so
+it can gate CI). `tools/collect-crash-logs.sh` remains available for deeper
+crash diagnostics (gdb backtrace + Mali dmesg lines).
 
 ## Building
 

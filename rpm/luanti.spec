@@ -3,7 +3,7 @@
 
 Name:     luanti
 Version:  %{luanti_version}
-Release:  1
+Release:  2
 Summary:  Luanti voxel game engine (client) for Sailfish OS
 License:  LGPL-2.1-or-later
 URL:      https://www.luanti.org/

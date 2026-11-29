@@ -5,23 +5,26 @@
 # ÉN kommando i telefonens terminal (scriptet re-exec'er sig selv med stdin
 # fra /dev/tty, så devel-su stadig kan spørge om kodeord, også ved pipe):
 #   curl -fsSL https://raw.githubusercontent.com/storefyr/Kubbi/main/scripts/install.sh | sh
-# Indtil PR #1 er merget til main, brug branch-URL'en i stedet:
+# Indtil PR #1 er merget til main, hent fra branch i stedet:
 #   curl -fsSL https://raw.githubusercontent.com/storefyr/Kubbi/vibe/voxelibre-sailfish-02fdb3/scripts/install.sh | sh
+# To-trins-form (robust ved dårlig forbindelse):
+#   curl -fsSL <samme URL> -o /tmp/kubbi-install.sh && sh /tmp/kubbi-install.sh
 #
 # Valgfrit argument = ønsket release-tag (f.eks. v0.1.4 eller 0.1.4).
 # Hvis releasen ikke findes endnu, ventes der og prøves hver 12. sekund.
 #
 # Scriptet downloader både luanti-*.aarch64.rpm og
 # harbour-voxelibre-*.noarch.rpm fra GitHub-releasen og installerer dem med
-# devel-su pkcon install-local. Bagefter kan du starte VoxeLibre fra app-
-# rækken — eller køre den fulde røgtjek:
-#   curl -fsSL .../scripts/on-device-check.sh | sh
+# `rpm -Uvh --replacepkgs` (så samme versionsnummer også overskrives —
+# ellers nægter pkcon at "opgradere" v0.1.0 -> v0.1.4 med samme Release).
+# Bagefter verificeres med rpm -q at begge pakker faktisk er installeret.
 # ============================================================================
 set -u
 
 REPO="storefyr/Kubbi"
-BRANCH="${KUBBI_BRANCH:-main}"
-SELF_URL="https://raw.githubusercontent.com/${REPO}/${BRANCH}/scripts/install.sh"
+SELF_PATH="scripts/install.sh"
+# Prøv flere refs så én-linjen virker både før og efter PR-merge:
+TRY_REFS="${KUBBI_BRANCH:-} main vibe/voxelibre-sailfish-02fdb3"
 ENGINE_RPM=/tmp/kubbi-luanti.aarch64.rpm
 GAME_RPM=/tmp/kubbi-harbour-voxelibre.noarch.rpm
 
@@ -39,18 +42,21 @@ fetch() {
 }
 
 # Bootstrap til én-linjes-kørsel (curl ... | sh): hvis stdin ikke er en
-# terminal, hent scriptet til en fil og kør det igen med stdin fra /dev/tty,
+# terminal, hent en KOMPLET kopi af scriptet (tjekker EOF-markør, så en
+# afbrudt download aldrig køres) og kør den igen med stdin fra /dev/tty,
 # så devel-su stadig kan spørge om kodeord på terminalen.
 if [ ! -t 0 ] && [ -z "${KUBBI_REEXEC:-}" ]; then
-    tmp="/tmp/$(basename "$SELF_URL")"
+    tmp="/tmp/kubbi-$(basename "$SELF_PATH")"
     ok=0
-    if command -v curl >/dev/null 2>&1; then
-        curl -fsSL "$SELF_URL" -o "$tmp" && ok=1
-    fi
-    if [ "$ok" -eq 0 ] && command -v wget >/dev/null 2>&1; then
-        wget -qO "$tmp" "$SELF_URL" && ok=1
-    fi
-    if [ "$ok" -eq 1 ] && [ -s "$tmp" ]; then
+    for ref in $TRY_REFS; do
+        [ -n "$ref" ] || continue
+        url="https://raw.githubusercontent.com/${REPO}/${ref}/${SELF_PATH}"
+        if fetch "$url" "$tmp" && [ -s "$tmp" ] && tail -n 1 "$tmp" | grep -q '__KUBBI_SCRIPT_EOF__'; then
+            ok=1
+            break
+        fi
+    done
+    if [ "$ok" -eq 1 ]; then
         export KUBBI_REEXEC=1
         if sh -c 'exec < /dev/tty' 2>/dev/null; then
             exec sh "$tmp" "$@" < /dev/tty
@@ -58,8 +64,9 @@ if [ ! -t 0 ] && [ -z "${KUBBI_REEXEC:-}" ]; then
             exec sh "$tmp" "$@"
         fi
     fi
-    echo "Advarsel: kører uden terminal på stdin — devel-su kan muligvis ikke spørge om kodeord." >&2
-    echo "Tip: brug to-trins-formen:  curl -fsSL $SELF_URL -o $tmp && sh $tmp" >&2
+    echo "Fejl: kunne ikke hente en komplet udgave af $SELF_PATH (prøvede refs: $TRY_REFS)." >&2
+    echo "Tip: brug to-trins-formen:  curl -fsSL https://raw.githubusercontent.com/${REPO}/main/${SELF_PATH} -o $tmp && sh $tmp" >&2
+    exit 1
 fi
 
 WANT="${1:-}"
@@ -102,34 +109,40 @@ echo "[2/3] Downloader RPM'er ..."
 fetch "$ENGINE_URL" "$ENGINE_RPM" || { echo "Fejl: download af engine-RPM fejlede." >&2; exit 1; }
 fetch "$GAME_URL" "$GAME_RPM"   || { echo "Fejl: download af spil-RPM fejlede." >&2; exit 1; }
 
-echo "[3/3] Installerer pakker (devel-su pkcon) ..."
-if command -v devel-su >/dev/null 2>&1; then
-    for rpm in "$ENGINE_RPM" "$GAME_RPM"; do
-        rc=1
-        attempt=0
-        while [ "$attempt" -lt 2 ]; do
-            if devel-su pkcon install-local -y --allow-untrusted "$rpm"; then
-                rc=0
-                break
-            fi
-            rc=$?
-            attempt=$((attempt + 1))
-            if [ "$rc" -ne 1 ]; then
-                break
-            fi
-            echo "devel-su fejlede (exit 1) — prøv igen og tast kodeordet." >&2
-        done
-        case "$rc" in
-            0) echo "OK: $(basename "$rpm") installeret/opdateret" ;;
-            5) echo "OK: $(basename "$rpm") var allerede nyeste version" ;;
-            *) echo "Advarsel: pkcon exit $rc for $(basename "$rpm")." >&2 ;;
-        esac
-    done
-else
-    echo "Advarsel: devel-su ikke fundet — antager at pakkerne allerede er installeret." >&2
+echo "[3/3] Installerer pakker (rpm -Uvh --replacepkgs) ..."
+install_rpms() {
+    if command -v rpm >/dev/null 2>&1; then
+        devel-su rpm -Uvh --replacepkgs "$ENGINE_RPM" "$GAME_RPM"
+    else
+        devel-su pkcon install-local -y --allow-untrusted "$ENGINE_RPM"
+        devel-su pkcon install-local -y --allow-untrusted "$GAME_RPM"
+    fi
+}
+rc=1
+attempt=0
+while [ "$attempt" -lt 2 ]; do
+    if install_rpms; then
+        rc=0
+        break
+    fi
+    rc=$?
+    attempt=$((attempt + 1))
+    if [ "$rc" -ne 1 ]; then
+        break
+    fi
+    echo "devel-su fejlede (exit 1) — prøv igen og tast kodeordet." >&2
+done
+if [ "$rc" -ne 0 ]; then
+    echo "Advarsel: installation returnerede exit $rc — verificerer med rpm -q alligevel." >&2
 fi
 
-echo
-echo "Installeret nu: $(rpm -q luanti harbour-voxelibre 2>/dev/null | tr '\n' ' ')"
-echo "Start VoxeLibre fra app-rækken — eller kør røgtjekket:"
-echo "  curl -fsSL ${SELF_URL%install.sh}on-device-check.sh | sh"
+if rpm -q luanti >/dev/null 2>&1 && rpm -q harbour-voxelibre >/dev/null 2>&1; then
+    echo "OK — installeret nu: $(rpm -q luanti harbour-voxelibre | tr '\n' ' ')"
+    echo "Start VoxeLibre fra app-rækken — eller kør røgtjekket:"
+    echo "  curl -fsSL https://raw.githubusercontent.com/${REPO}/main/scripts/on-device-check.sh | sh"
+    exit 0
+else
+    echo "FEJL: ikke begge pakker er installeret: $(rpm -q luanti harbour-voxelibre 2>&1 | tr '\n' ' ')" >&2
+    exit 1
+fi
+# __KUBBI_SCRIPT_EOF__

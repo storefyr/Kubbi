@@ -2,7 +2,7 @@
 
 Name:     harbour-voxelibre
 Version:  %{voxelibre_version}
-Release:  1
+Release:  2
 Summary:  VoxeLibre - survival sandbox voxel game for Sailfish OS
 License:  GPL-3.0-or-later
 URL:      https://codeberg.org/VoxeLibre/VoxeLibre

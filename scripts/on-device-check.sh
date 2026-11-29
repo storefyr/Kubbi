@@ -5,14 +5,17 @@
 # ÉN kommando i telefonens terminal (scriptet re-exec'er sig selv med stdin
 # fra /dev/tty, så devel-su stadig kan spørge om kodeord, også ved pipe):
 #   curl -fsSL https://raw.githubusercontent.com/storefyr/Kubbi/main/scripts/on-device-check.sh | sh
-# Indtil PR #1 er merget til main, brug branch-URL'en i stedet:
+# Indtil PR #1 er merget til main, hent fra branch i stedet:
 #   curl -fsSL https://raw.githubusercontent.com/storefyr/Kubbi/vibe/voxelibre-sailfish-02fdb3/scripts/on-device-check.sh | sh
+# To-trins-form (robust ved dårlig forbindelse):
+#   curl -fsSL <samme URL> -o /tmp/kubbi-check.sh && sh /tmp/kubbi-check.sh v0.1.4
 #
 # Valgfrit argument = ønsket release-tag (f.eks. v0.1.4); scriptet venter
 # hver 12. sekund indtil releasen findes.
 #
 # Scriptet:
-#   1. henter + installerer begge RPM'er fra GitHub-releasen,
+#   1. henter + installerer begge RPM'er fra GitHub-releasen
+#      (rpm -Uvh --replacepkgs, så samme Release-agens også overskrives),
 #   2. migrerer worlds fra gamle ~/.minetest hvis nødvendigt,
 #   3. kører spillet RUN_SECS sekunder (default 40) med --go, så verden
 #      loades med det samme (SFOS har ingen `timeout`: baggrund+sleep+kill),
@@ -22,8 +25,9 @@
 #      === KOPIÉR FRA HER === / === KOPIÉR TIL HER ===
 #      og gemmer den på /tmp/voxelibre-check-rapport.txt.
 #
-# PASS kræver: processen overlevede hele kørslen, ingen crash-markører i
-# debug.txt, og verden blev joinet. Exit-kode 0 kun ved PASS (kan gates i CI).
+# PASS kræver: begge pakker installeret (rpm -q), processen overlevede hele
+# kørslen, ingen crash-markører i debug.txt, og verden blev joinet.
+# Exit-kode 0 kun ved PASS (kan gates i CI).
 #
 # Miljøvariabler: RUN_SECS (default 40), KUBBI_BRANCH,
 # KUBBI_CHECK_KEEP_CONF=1 (brug eksisterende minetest.conf i stedet for den
@@ -32,8 +36,9 @@
 set -u
 
 REPO="storefyr/Kubbi"
-BRANCH="${KUBBI_BRANCH:-main}"
-SELF_URL="https://raw.githubusercontent.com/${REPO}/${BRANCH}/scripts/on-device-check.sh"
+SELF_PATH="scripts/on-device-check.sh"
+# Prøv flere refs så én-linjen virker både før og efter PR-merge:
+TRY_REFS="${KUBBI_BRANCH:-} main vibe/voxelibre-sailfish-02fdb3"
 RUN_SECS="${RUN_SECS:-40}"
 LAUNCH=/usr/share/harbour-voxelibre/launch.sh
 USER_PATH="$HOME/.local/share/luanti"
@@ -57,16 +62,19 @@ fetch() {
 }
 
 # Bootstrap til én-linjes-kørsel (curl ... | sh): se install.sh for detaljer.
+# Henter en KOMPLET kopi (EOF-markør tjekkes) og re-exec'er med /dev/tty.
 if [ ! -t 0 ] && [ -z "${KUBBI_REEXEC:-}" ]; then
-    tmp="/tmp/$(basename "$SELF_URL")"
+    tmp="/tmp/kubbi-$(basename "$SELF_PATH")"
     ok=0
-    if command -v curl >/dev/null 2>&1; then
-        curl -fsSL "$SELF_URL" -o "$tmp" && ok=1
-    fi
-    if [ "$ok" -eq 0 ] && command -v wget >/dev/null 2>&1; then
-        wget -qO "$tmp" "$SELF_URL" && ok=1
-    fi
-    if [ "$ok" -eq 1 ] && [ -s "$tmp" ]; then
+    for ref in $TRY_REFS; do
+        [ -n "$ref" ] || continue
+        url="https://raw.githubusercontent.com/${REPO}/${ref}/${SELF_PATH}"
+        if fetch "$url" "$tmp" && [ -s "$tmp" ] && tail -n 1 "$tmp" | grep -q '__KUBBI_SCRIPT_EOF__'; then
+            ok=1
+            break
+        fi
+    done
+    if [ "$ok" -eq 1 ]; then
         export KUBBI_REEXEC=1
         if sh -c 'exec < /dev/tty' 2>/dev/null; then
             exec sh "$tmp" "$@" < /dev/tty
@@ -74,8 +82,9 @@ if [ ! -t 0 ] && [ -z "${KUBBI_REEXEC:-}" ]; then
             exec sh "$tmp" "$@"
         fi
     fi
-    echo "Advarsel: kører uden terminal på stdin — devel-su kan muligvis ikke spørge om kodeord." >&2
-    echo "Tip: brug to-trins-formen:  curl -fsSL $SELF_URL -o $tmp && sh $tmp" >&2
+    echo "Fejl: kunne ikke hente en komplet udgave af $SELF_PATH (prøvede refs: $TRY_REFS)." >&2
+    echo "Tip: brug to-trins-formen:  curl -fsSL https://raw.githubusercontent.com/${REPO}/main/${SELF_PATH} -o $tmp && sh $tmp" >&2
+    exit 1
 fi
 
 WANT="${1:-}"
@@ -120,34 +129,37 @@ echo "[2/5] Downloader RPM'er ..."
 fetch "$ENGINE_URL" "$ENGINE_RPM" || { echo "Fejl: download af engine-RPM fejlede." >&2; exit 1; }
 fetch "$GAME_URL" "$GAME_RPM"   || { echo "Fejl: download af spil-RPM fejlede." >&2; exit 1; }
 
-echo "[3/5] Installerer pakker (devel-su pkcon) ..."
-if command -v devel-su >/dev/null 2>&1; then
-    for rpm in "$ENGINE_RPM" "$GAME_RPM"; do
-        rc=1
-        attempt=0
-        while [ "$attempt" -lt 2 ]; do
-            if devel-su pkcon install-local -y --allow-untrusted "$rpm"; then
-                rc=0
-                break
-            fi
-            rc=$?
-            attempt=$((attempt + 1))
-            if [ "$rc" -ne 1 ]; then
-                break
-            fi
-            echo "devel-su fejlede (exit 1) — prøv igen og tast kodeordet." >&2
-        done
-        case "$rc" in
-            0) echo "OK: $(basename "$rpm") installeret/opdateret" ;;
-            5) echo "OK: $(basename "$rpm") var allerede nyeste version" ;;
-            *) echo "Advarsel: pkcon exit $rc for $(basename "$rpm") — fortsætter alligevel." >&2 ;;
-        esac
-    done
-else
-    echo "Advarsel: devel-su ikke fundet — antager at pakkerne allerede er installeret." >&2
-fi
+echo "[3/5] Installerer pakker (rpm -Uvh --replacepkgs) ..."
+install_rpms() {
+    if command -v rpm >/dev/null 2>&1; then
+        devel-su rpm -Uvh --replacepkgs "$ENGINE_RPM" "$GAME_RPM"
+    else
+        devel-su pkcon install-local -y --allow-untrusted "$ENGINE_RPM"
+        devel-su pkcon install-local -y --allow-untrusted "$GAME_RPM"
+    fi
+}
+rc=1
+attempt=0
+while [ "$attempt" -lt 2 ]; do
+    if install_rpms; then
+        rc=0
+        break
+    fi
+    rc=$?
+    attempt=$((attempt + 1))
+    if [ "$rc" -ne 1 ]; then
+        break
+    fi
+    echo "devel-su fejlede (exit 1) — prøv igen og tast kodeordet." >&2
+done
 INSTALLED="$(rpm -q luanti harbour-voxelibre 2>/dev/null | tr '\n' ' ')"
-echo "Installeret nu: $INSTALLED"
+if rpm -q luanti >/dev/null 2>&1 && rpm -q harbour-voxelibre >/dev/null 2>&1; then
+    echo "OK — installeret nu: $INSTALLED"
+else
+    echo "FEJL: ikke begge pakker installeret (rpm -q: $(rpm -q luanti harbour-voxelibre 2>&1 | tr '\n' ' ')) — tjek devel-su-kodeord." >&2
+    echo "FEJL: harbour-voxelibre/luanti mangler — kan ikke køre røgtjek." > "$RAPPORT"
+    exit 1
+fi
 
 # Verden: migrer fra gammel ~/.minetest hvis den nye sti ikke har worlds endnu.
 MIGRERET=nej
@@ -173,6 +185,18 @@ fi
 
 # Gammel debug.txt væk, så analysen kun ser denne kørsel.
 mv "$DEBUG_TXT" "$DEBUG_TXT.kubbi-pre" 2>/dev/null || true
+
+# Sørg for at ingen gammel luanti hænger og slås om GPU'en.
+if command -v pkill >/dev/null 2>&1; then
+    pkill -f '/usr/bin/luanti' 2>/dev/null
+    sleep 1
+fi
+
+if [ ! -f "$LAUNCH" ]; then
+    echo "FEJL: $LAUNCH findes ikke — launcher ikke installeret korrekt." >&2
+    echo "FEJL: $LAUNCH mangler" > "$RAPPORT"
+    exit 1
+fi
 
 echo "[4/5] Kører VoxeLibre højst ${RUN_SECS}s med --go (verden loades straks; ingen 'timeout' på SFOS) ..."
 sh "$LAUNCH" --go > "$RUN_LOG" 2>&1 &
@@ -253,3 +277,4 @@ echo "=== KOPIÉR TIL HER ==="
 echo
 echo "Fuld kørselslog: $RUN_LOG — rapport også gemt på enheden: $RAPPORT"
 [ "$resultat" = "PASS" ]
+# __KUBBI_SCRIPT_EOF__
