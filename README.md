@@ -105,7 +105,15 @@ docker run --rm -v "$PWD":/home/mersdk/kubbi -w /home/mersdk/kubbi \
   -DENABLE_OPENGL=OFF -DENABLE_OPENGL3=OFF -DUSE_SDL2=ON` because Sailfish
   (Wayland + libhybris) only provides OpenGL ES. No Sailfish target ships
   LuaJIT or jsoncpp, so the engine uses its bundled Lua 5.1 interpreter and
-  bundled jsoncpp (slower Lua, fully functional).
+  bundled jsoncpp (slower Lua, fully functional). Because the Jolla Phone's
+  Mali-G610 under libhybris can fail `glGen*` allocations under load (which
+  made IrrlichtMt's `assert()` SIGABRT on world load), all asserts in
+  `irr/src` are compiled out (`SFL_ASSERT` no-op + `-DNDEBUG`), and the
+  texture-cache `assert(name != 0)` is replaced with a graceful early return.
+- `tools/downscale-textures.sh` — CI shrinks VoxeLibre's in-game textures to
+  max 16×16 px before building the game RPM (Luanti creates one GL texture
+  per PNG, ~2874 files; the allocation burst on world load was killing the
+  GL context on the phone).
 - `rpm/harbour-voxelibre.spec` — game data (noarch). Installs the VoxeLibre
   tree into the engine's games directory.
 - `packaging/launch.sh` — launcher run from the icon. Seeds a default

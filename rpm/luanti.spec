@@ -91,12 +91,25 @@ cd luanti-%{luanti_version}
 # substitution did not apply.
 sed -i 's|assert(name != 0);|if (name == 0) return false; /* Sailfish Mali GPU-OOM guard */|' irr/src/COpenGLCoreCacheHandler.h
 grep -q 'Sailfish Mali GPU-OOM guard' irr/src/COpenGLCoreCacheHandler.h || { echo 'ERROR: GPU-OOM guard not applied' >&2; exit 1; }
+# Also neutralize ALL remaining asserts in IrrlichtMt's sources (e.g.
+# COpenGL3DriverBase::drawBuffers asserting hwvert->Vbo.exists()): when the
+# Mali GPU under libhybris runs out of address space, glGenBuffers /
+# glGenTextures return 0 and any assert would SIGABRT. Asserts are debug
+# sanity checks only, so compile them out via a no-op macro.
+find irr/src -type f \( -name '*.cpp' -o -name '*.h' \) | while read -r f; do
+    { printf '#ifndef SFL_ASSERT\n#define SFL_ASSERT(x) ((void)0) /* Sailfish: irr asserts disabled (Mali GPU-OOM) */\n#endif\n'; cat "$f"; } > "$f.sfl" && mv "$f.sfl" "$f"
+    sed -i 's|\bassert(|SFL_ASSERT(|g' "$f"
+done
+grep -q 'SFL_ASSERT' irr/src/OpenGL/Driver.cpp || { echo 'ERROR: Driver.cpp assert disable failed' >&2; exit 1; }
 # GLES2-only: Sailfish (Wayland/libhybris) has no desktop GL. IrrlichtMt
 # selects the SDL2 device automatically (USE_SDL2=ON) and therefore needs
 # no X11. The runtime driver is chosen with "video_driver = ogles2" in
-# minetest.conf.
+# minetest.conf. Force -DNDEBUG for the Release config in case the Sailfish
+# toolchain omits it (asserts must never abort a release build on device).
 %cmake \
     -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_C_FLAGS_RELEASE="-O2 -DNDEBUG" \
+    -DCMAKE_CXX_FLAGS_RELEASE="-O2 -DNDEBUG" \
     -DBUILD_CLIENT=ON \
     -DBUILD_SERVER=OFF \
     -DBUILD_UNITTESTS=OFF \

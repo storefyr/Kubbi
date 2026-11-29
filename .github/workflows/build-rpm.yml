@@ -82,6 +82,14 @@ jobs:
           curl -fsSL -o rpm/VoxeLibre-0.92.3.tar.gz \
               https://github.com/VoxeLibre/VoxeLibre/archive/refs/tags/0.92.3.tar.gz
           tar -xzf rpm/VoxeLibre-0.92.3.tar.gz
+      # Luanti creates one GL texture per PNG (~2874); on the phone's
+      # Mali-G610 under libhybris that allocation burst kills the GL context
+      # on world load. Shrink in-game textures to max 16x16 (native size).
+      - name: Downscale game textures to 16x16 (Mali GPU memory)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends imagemagick
+          sh tools/downscale-textures.sh VoxeLibre-0.92.3/textures
       - name: Build RPM
         run: |
           chmod 777 "$PWD"
