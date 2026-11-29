@@ -76,12 +76,6 @@ Links:
   Bugtracker: https://github.com/luanti-org/luanti/issues
 %endif
 
-%prep
-# No-op: mb2 runs rpmbuild --noprep so this never executes. The section must
-# exist because meego-rpm-config's %prep macro injects a literal "%prep"
-# into the spec, and without our own %prep rpm sees a duplicate ("second
-# %prep" parse error). Sources are extracted by CI before the build.
-
 %build
 cd luanti-%{luanti_version}
 # Replace the fatal assert(name != 0) in IrrlichtMt's texture cache with a
