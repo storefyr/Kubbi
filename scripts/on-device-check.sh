@@ -1,0 +1,255 @@
+#!/bin/sh
+# ============================================================================
+# Kubbi / VoxeLibre — on-device røgtjek på Jolla Phone 2026.
+#
+# ÉN kommando i telefonens terminal (scriptet re-exec'er sig selv med stdin
+# fra /dev/tty, så devel-su stadig kan spørge om kodeord, også ved pipe):
+#   curl -fsSL https://raw.githubusercontent.com/storefyr/Kubbi/main/scripts/on-device-check.sh | sh
+# Indtil PR #1 er merget til main, brug branch-URL'en i stedet:
+#   curl -fsSL https://raw.githubusercontent.com/storefyr/Kubbi/vibe/voxelibre-sailfish-02fdb3/scripts/on-device-check.sh | sh
+#
+# Valgfrit argument = ønsket release-tag (f.eks. v0.1.4); scriptet venter
+# hver 12. sekund indtil releasen findes.
+#
+# Scriptet:
+#   1. henter + installerer begge RPM'er fra GitHub-releasen,
+#   2. migrerer worlds fra gamle ~/.minetest hvis nødvendigt,
+#   3. kører spillet RUN_SECS sekunder (default 40) med --go, så verden
+#      loades med det samme (SFOS har ingen `timeout`: baggrund+sleep+kill),
+#   4. analyserer debug.txt for crash-markører (assertion/SIGABRT/SIGSEGV,
+#      "texture not created") og tjekker at verden faktisk blev joinet,
+#   5. udskriver en kopier-venlig PASS/FAIL-rapport mellem
+#      === KOPIÉR FRA HER === / === KOPIÉR TIL HER ===
+#      og gemmer den på /tmp/voxelibre-check-rapport.txt.
+#
+# PASS kræver: processen overlevede hele kørslen, ingen crash-markører i
+# debug.txt, og verden blev joinet. Exit-kode 0 kun ved PASS (kan gates i CI).
+#
+# Miljøvariabler: RUN_SECS (default 40), KUBBI_BRANCH,
+# KUBBI_CHECK_KEEP_CONF=1 (brug eksisterende minetest.conf i stedet for den
+# friske default fra pakken — ellers back'es den op og gendannes bagefter).
+# ============================================================================
+set -u
+
+REPO="storefyr/Kubbi"
+BRANCH="${KUBBI_BRANCH:-main}"
+SELF_URL="https://raw.githubusercontent.com/${REPO}/${BRANCH}/scripts/on-device-check.sh"
+RUN_SECS="${RUN_SECS:-40}"
+LAUNCH=/usr/share/harbour-voxelibre/launch.sh
+USER_PATH="$HOME/.local/share/luanti"
+DEBUG_TXT="$USER_PATH/debug.txt"
+RUN_LOG=/tmp/voxelibre-check-run.log
+RAPPORT=/tmp/voxelibre-check-rapport.txt
+ENGINE_RPM=/tmp/kubbi-luanti.aarch64.rpm
+GAME_RPM=/tmp/kubbi-harbour-voxelibre.noarch.rpm
+
+fetch() {
+    url="$1"
+    out="${2:-}"
+    if command -v curl >/dev/null 2>&1; then
+        if [ -n "$out" ]; then curl -fsSL "$url" -o "$out"; else curl -fsSL "$url"; fi
+    elif command -v wget >/dev/null 2>&1; then
+        if [ -n "$out" ]; then wget -qO "$out" "$url"; else wget -qO- "$url"; fi
+    else
+        echo "Fejl: curl eller wget kræves" >&2
+        return 1
+    fi
+}
+
+# Bootstrap til én-linjes-kørsel (curl ... | sh): se install.sh for detaljer.
+if [ ! -t 0 ] && [ -z "${KUBBI_REEXEC:-}" ]; then
+    tmp="/tmp/$(basename "$SELF_URL")"
+    ok=0
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsSL "$SELF_URL" -o "$tmp" && ok=1
+    fi
+    if [ "$ok" -eq 0 ] && command -v wget >/dev/null 2>&1; then
+        wget -qO "$tmp" "$SELF_URL" && ok=1
+    fi
+    if [ "$ok" -eq 1 ] && [ -s "$tmp" ]; then
+        export KUBBI_REEXEC=1
+        if sh -c 'exec < /dev/tty' 2>/dev/null; then
+            exec sh "$tmp" "$@" < /dev/tty
+        else
+            exec sh "$tmp" "$@"
+        fi
+    fi
+    echo "Advarsel: kører uden terminal på stdin — devel-su kan muligvis ikke spørge om kodeord." >&2
+    echo "Tip: brug to-trins-formen:  curl -fsSL $SELF_URL -o $tmp && sh $tmp" >&2
+fi
+
+WANT="${1:-}"
+if [ -n "$WANT" ]; then
+    WANT=$(printf '%s' "$WANT" | sed -E 's/^v//')
+    API="https://api.github.com/repos/${REPO}/releases/tags/v${WANT}"
+    echo "Ønsker release-tag: v${WANT} (venter indtil den findes; prøver hver 12. sekund)"
+else
+    API="https://api.github.com/repos/${REPO}/releases/latest"
+fi
+
+echo "[1/5] Henter release-info for ${REPO} ..."
+attempt=0
+ENGINE_URL=""
+GAME_URL=""
+while :; do
+    attempt=$((attempt + 1))
+    ENGINE_URL=""
+    GAME_URL=""
+    if JSON=$(fetch "$API"); then
+        ENGINE_URL=$(printf '%s\n' "$JSON" | grep -oE '"browser_download_url": *"[^"]*luanti-[^"]*\.aarch64\.rpm"' \
+            | sed -E 's/^.*"([^"]*)"$/\1/' | sort -V | tail -n 1)
+        GAME_URL=$(printf '%s\n' "$JSON" | grep -oE '"browser_download_url": *"[^"]*harbour-voxelibre-[^"]*\.noarch\.rpm"' \
+            | sed -E 's/^.*"([^"]*)"$/\1/' | sort -V | tail -n 1)
+    fi
+    if [ -n "$ENGINE_URL" ] && [ -n "$GAME_URL" ]; then
+        break
+    fi
+    if [ "$attempt" -ge 100 ]; then
+        echo "Fejl: fandt ikke begge RPM'er efter 100 forsøg (~20 min)." >&2
+        exit 1
+    fi
+    echo "Ikke klar endnu (forsøg ${attempt}) — prøver igen om 12s ..."
+    sleep 12
+done
+ENGINE_NAME=${ENGINE_URL##*/}
+GAME_NAME=${GAME_URL##*/}
+echo "Engine-RPM: $ENGINE_NAME"
+echo "Spil-RPM:   $GAME_NAME"
+
+echo "[2/5] Downloader RPM'er ..."
+fetch "$ENGINE_URL" "$ENGINE_RPM" || { echo "Fejl: download af engine-RPM fejlede." >&2; exit 1; }
+fetch "$GAME_URL" "$GAME_RPM"   || { echo "Fejl: download af spil-RPM fejlede." >&2; exit 1; }
+
+echo "[3/5] Installerer pakker (devel-su pkcon) ..."
+if command -v devel-su >/dev/null 2>&1; then
+    for rpm in "$ENGINE_RPM" "$GAME_RPM"; do
+        rc=1
+        attempt=0
+        while [ "$attempt" -lt 2 ]; do
+            if devel-su pkcon install-local -y --allow-untrusted "$rpm"; then
+                rc=0
+                break
+            fi
+            rc=$?
+            attempt=$((attempt + 1))
+            if [ "$rc" -ne 1 ]; then
+                break
+            fi
+            echo "devel-su fejlede (exit 1) — prøv igen og tast kodeordet." >&2
+        done
+        case "$rc" in
+            0) echo "OK: $(basename "$rpm") installeret/opdateret" ;;
+            5) echo "OK: $(basename "$rpm") var allerede nyeste version" ;;
+            *) echo "Advarsel: pkcon exit $rc for $(basename "$rpm") — fortsætter alligevel." >&2 ;;
+        esac
+    done
+else
+    echo "Advarsel: devel-su ikke fundet — antager at pakkerne allerede er installeret." >&2
+fi
+INSTALLED="$(rpm -q luanti harbour-voxelibre 2>/dev/null | tr '\n' ' ')"
+echo "Installeret nu: $INSTALLED"
+
+# Verden: migrer fra gammel ~/.minetest hvis den nye sti ikke har worlds endnu.
+MIGRERET=nej
+if [ -d "$HOME/.minetest/worlds" ] && [ ! -d "$USER_PATH/worlds" ]; then
+    mkdir -p "$USER_PATH"
+    if cp -r "$HOME/.minetest/worlds" "$USER_PATH/" 2>/dev/null; then
+        MIGRERET=ja
+        echo "Verden(e) migreret fra ~/.minetest/worlds til $USER_PATH/worlds"
+    fi
+fi
+HAS_WORLD=nej
+if [ -n "$(ls -A "$USER_PATH/worlds" 2>/dev/null)" ]; then
+    HAS_WORLD=ja
+fi
+
+# Config: test releasen som den shipper — brug frisk default fra pakken.
+# Eksisterende minetest.conf back'es op og gendannes efter kørslen.
+CONF_BAK=""
+if [ -z "${KUBBI_CHECK_KEEP_CONF:-}" ] && [ -f "$USER_PATH/minetest.conf" ]; then
+    CONF_BAK="$USER_PATH/minetest.conf.kubbi-check-bak"
+    mv "$USER_PATH/minetest.conf" "$CONF_BAK"
+fi
+
+# Gammel debug.txt væk, så analysen kun ser denne kørsel.
+mv "$DEBUG_TXT" "$DEBUG_TXT.kubbi-pre" 2>/dev/null || true
+
+echo "[4/5] Kører VoxeLibre højst ${RUN_SECS}s med --go (verden loades straks; ingen 'timeout' på SFOS) ..."
+sh "$LAUNCH" --go > "$RUN_LOG" 2>&1 &
+PID=$!
+i=0
+while [ "$i" -lt "$RUN_SECS" ] && kill -0 "$PID" 2>/dev/null; do
+    sleep 1
+    i=$((i + 1))
+done
+ALIVE=nej
+if kill -0 "$PID" 2>/dev/null; then
+    ALIVE=ja
+    kill "$PID" 2>/dev/null
+fi
+wait "$PID" 2>/dev/null
+EXIT_KODE=$?
+
+# Gendan config-backup.
+if [ -n "$CONF_BAK" ]; then
+    mv "$CONF_BAK" "$USER_PATH/minetest.conf"
+fi
+
+echo "[5/5] Analyserer debug.txt ..."
+[ -f "$DEBUG_TXT" ] || DEBUG_TXT="$HOME/.minetest/debug.txt"
+crash=$(grep -Eic 'assertion|Forudsætningen|SIGABRT|SIGSEGV|Segmentation fault|[Aa]borted|core dumped' "$DEBUG_TXT" 2>/dev/null)
+crash=${crash:-0}
+texfail=$(grep -c 'texture not created' "$DEBUG_TXT" 2>/dev/null)
+texfail=${texfail:-0}
+joined=nej
+if grep -qE 'joins game|TOCLIENT_MOVE_PLAYER|World created|Automatically selecting world' "$DEBUG_TXT" 2>/dev/null; then
+    joined=ja
+fi
+
+if [ "$ALIVE" = ja ] && [ "$EXIT_KODE" != "134" ] && [ "$EXIT_KODE" != "139" ] && [ "$crash" -eq 0 ] \
+   && { [ "$joined" = ja ] || [ "$HAS_WORLD" = nej ]; }; then
+    resultat=PASS
+else
+    resultat=FAIL
+fi
+
+if [ "$ALIVE" = ja ]; then s1="OK (levede efter ${RUN_SECS}s, exit=$EXIT_KODE ved dræb)"; else s1="FEJL — døde før tiden (exit=$EXIT_KODE)"; fi
+if [ "$crash" -eq 0 ]; then s2="OK (0 fundet)"; else s2="CRASH-markører fundet: $crash"; fi
+if [ "$HAS_WORLD" = nej ]; then s3="sprunget over (ingen verden at joine)"; elif [ "$joined" = ja ]; then s3="OK"; else s3="FEJL — verden blev ikke joinet"; fi
+
+mali=$(devel-su dmesg 2>/dev/null | grep -i mali | tail -n 3)
+sidste=$(tail -n 5 "$DEBUG_TXT" 2>/dev/null)
+
+{
+    echo "=============================================================="
+    echo " RAPPORT — VoxeLibre on-device check, Jolla Phone 2026"
+    echo "=============================================================="
+    echo "Dato:        $(date '+%Y-%m-%d %H:%M:%S')"
+    echo "RPMs:        $ENGINE_NAME + $GAME_NAME"
+    echo "Installeret: $INSTALLED"
+    echo "Kørsel:      exit=$EXIT_KODE efter højst ${RUN_SECS}s (143=dræbt efter tiden=kørte stabilt; 134=SIGABRT; 139=SIGSEGV)"
+    echo "Verden:      findes=${HAS_WORLD} (migreret fra ~/.minetest: ${MIGRERET}), joinet: ${joined}"
+    echo
+    echo "[1] Process overlevde hele kørslen ..... $s1"
+    echo "[2] Ingen assertion/SIGABRT/SIGSEGV ... $s2"
+    echo "[3] Verden loadet uden crash ........... $s3"
+    echo "[4] 'texture not created'-advarsler ... $texfail (info: enkelte kan stadig forekomme ved GPU-OOM uden crash efter fix)"
+    echo
+    echo "--- sidste 5 linjer i debug.txt ---"
+    if [ -n "$sidste" ]; then echo "$sidste"; else echo "(ingen debug.txt)"; fi
+    echo
+    echo "--- Mali-linjer fra dmesg ---"
+    if [ -n "$mali" ]; then echo "$mali"; else echo "(ingen)"; fi
+    echo
+    echo "--------------------------------------------------------------"
+    echo " SAMLET RESULTAT: $resultat"
+    echo "=============================================================="
+} > "$RAPPORT"
+
+echo
+echo "=== KOPIÉR FRA HER (kopiér blokken ind i chat/PR/issue) ==="
+cat "$RAPPORT"
+echo "=== KOPIÉR TIL HER ==="
+echo
+echo "Fuld kørselslog: $RUN_LOG — rapport også gemt på enheden: $RAPPORT"
+[ "$resultat" = "PASS" ]

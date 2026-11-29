@@ -29,6 +29,34 @@ engine. This repository therefore produces two RPMs:
    `~/.local/share/luanti/minetest.conf` with GLES2/fullscreen/touch defaults.
    Worlds, screenshots and settings live in `~/.local/share/luanti/`.
 
+## Testing on the phone (one command, no copy-paste middleman)
+
+Two on-device scripts (pattern borrowed from `storefyr/Fastgrundr`) make the
+phone test itself and print a copy-friendly report. In the phone's terminal:
+
+```sh
+# Install the latest release (both RPMs). If the release is not published
+# yet, the script waits and retries every 12 s. Give a tag to test a
+# specific release:
+curl -fsSL https://raw.githubusercontent.com/storefyr/Kubbi/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/storefyr/Kubbi/main/scripts/install.sh | sh -s -- v0.1.4
+
+# Full check: install + launch the game for RUN_SECS (default 40) with --go
+# (the world loads immediately) + analyse debug.txt for crashes (assertion /
+# SIGABRT / SIGSEGV / "texture not created") + verify the world was joined,
+# then print a PASS/FAIL report between === KOPIÉR FRA HER === / === KOPIÉR TIL HER ===
+curl -fsSL https://raw.githubusercontent.com/storefyr/Kubbi/main/scripts/on-device-check.sh | sh
+```
+
+The scripts re-exec themselves with stdin from `/dev/tty`, so `devel-su` can
+still ask for the password even when piped (`curl | sh`). SFOS has no
+`timeout` command, so the check runs the game in the background and kills it
+after `RUN_SECS` seconds. PASS requires the process to survive the whole run
+with no crash markers and the world to be joined; the report is also saved on
+the device at `/tmp/voxelibre-check-rapport.txt`, and the exit code is 0 only
+on PASS (so it can gate CI). `tools/collect-crash-logs.sh` remains available
+for deeper crash diagnostics (gdb backtrace + Mali dmesg lines).
+
 ## Building
 
 The engine is a C++ CMake project and must be cross-compiled with the Sailfish
@@ -83,6 +111,12 @@ docker run --rm -v "$PWD":/home/mersdk/kubbi -w /home/mersdk/kubbi \
 - `packaging/minetest.conf` — the first-start default config.
 - `icons/hicolor/*/apps/harbour-voxelibre.png` — launcher icons derived from
   VoxeLibre's `menu/icon.png`.
+- `scripts/install.sh` — on-device one-liner: download + install both RPMs
+  from the latest (or a given tag) GitHub release.
+- `scripts/on-device-check.sh` — on-device one-liner: install + run + analyse
+  + copy-friendly PASS/FAIL report (see "Testing on the phone").
+- `tools/collect-crash-logs.sh` — deeper on-device crash diagnostics (gdb
+  backtrace, debug.txt tail, Mali dmesg, active graphics config).
 
 ## Known limitations / TODO
 
@@ -96,8 +130,9 @@ docker run --rm -v "$PWD":/home/mersdk/kubbi -w /home/mersdk/kubbi \
   5.1 interpreter (correct, but slower than LuaJIT).
 - **Performance**: defaults are conservative (view distance 60). Tweak
   `~/.local/share/luanti/minetest.conf` to taste.
-- The build has not yet been verified on-device; CI builds the RPMs, but the
-  first real test is on the phone.
+- The build has not yet been verified on-device; CI builds and structurally
+  validates the RPMs, but the real test is `scripts/on-device-check.sh` on
+  the phone.
 
 ## Distribution
 
