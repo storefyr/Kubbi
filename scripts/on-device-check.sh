@@ -205,6 +205,9 @@ i=0
 while [ "$i" -lt "$RUN_SECS" ] && kill -0 "$PID" 2>/dev/null; do
     sleep 1
     i=$((i + 1))
+    if [ $((i % 10)) -eq 0 ]; then
+        echo "  ... ${i}s gået, processen lever stadig"
+    fi
 done
 ALIVE=nej
 if kill -0 "$PID" 2>/dev/null; then
@@ -241,9 +244,10 @@ if [ "$ALIVE" = ja ]; then s1="OK (levede efter ${RUN_SECS}s, exit=$EXIT_KODE ve
 if [ "$crash" -eq 0 ]; then s2="OK (0 fundet)"; else s2="CRASH-markører fundet: $crash"; fi
 if [ "$HAS_WORLD" = nej ]; then s3="sprunget over (ingen verden at joine)"; elif [ "$joined" = ja ]; then s3="OK"; else s3="FEJL — verden blev ikke joinet"; fi
 
-mali=$(devel-su dmesg 2>/dev/null | grep -i mali | tail -n 3)
 sidste=$(tail -n 5 "$DEBUG_TXT" 2>/dev/null)
 
+# Skriv KERNERAPPORTEN med det samme, så resultatet altid ligger på disken —
+# også hvis vi afbrydes ved kodeordsprompten til dmesg nedenfor.
 {
     echo "=============================================================="
     echo " RAPPORT — VoxeLibre on-device check, Jolla Phone 2026"
@@ -262,13 +266,26 @@ sidste=$(tail -n 5 "$DEBUG_TXT" 2>/dev/null)
     echo "--- sidste 5 linjer i debug.txt ---"
     if [ -n "$sidste" ]; then echo "$sidste"; else echo "(ingen debug.txt)"; fi
     echo
-    echo "--- Mali-linjer fra dmesg ---"
-    if [ -n "$mali" ]; then echo "$mali"; else echo "(ingen)"; fi
-    echo
     echo "--------------------------------------------------------------"
     echo " SAMLET RESULTAT: $resultat"
     echo "=============================================================="
 } > "$RAPPORT"
+
+# Mali-linjer fra dmesg (valgfrit, tilføjes bagefter): prøv først uden root;
+# ellers devel-su — kodeord promptes på terminalen. Ctrl+C er nu sikkert:
+# kernrapporten ligger allerede i $RAPPORT.
+trap 'echo; echo "Afbrudt — kernrapport ligger allerede i $RAPPORT"; exit 130' INT
+echo "[5/5] Henter Mali-linjer fra dmesg (valgfrit — tast kodeord hvis spurgt, Ctrl+C = spring over) ..."
+mali=$(dmesg 2>/dev/null | grep -i mali | tail -n 3)
+if [ -z "$mali" ]; then
+    mali=$(devel-su dmesg 2>/dev/null | grep -i mali | tail -n 3) || mali=""
+fi
+trap - INT
+{
+    echo
+    echo "--- Mali-linjer fra dmesg ---"
+    if [ -n "$mali" ]; then echo "$mali"; else echo "(ingen — dmesg ikke læsbar uden root)"; fi
+} >> "$RAPPORT"
 
 echo
 echo "=== KOPIÉR FRA HER (kopiér blokken ind i chat/PR/issue) ==="
