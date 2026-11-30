@@ -5,20 +5,19 @@ permissions:
 jobs:
   fetch:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - name: Pull SDK image
         run: docker pull ghcr.io/r1tschy/sailfishos-platform-sdk:5.1.0.11-aarch64
-      - name: Find and extract all libhybris libs from target rootfs
+      - name: Broad search for libhybris runtime libs in whole image
         run: |
           mkdir -p /tmp/hybris-out
           docker run --rm -v /tmp/hybris-out:/out ghcr.io/r1tschy/sailfishos-platform-sdk:5.1.0.11-aarch64 sh -c '
-            T=$(ls -d /srv/mer/targets/SailfishOS-* | head -n1)
-            echo "target: $T"
-            find "$T" \( -name "*hybris*" -o -name "q.so" -o -name "eglplatform*" -o -name "libwayland-egl*" \) -type f 2>/dev/null | sort | tee /tmp/list.txt | head -60
-            find "$T" \( -name "*hybris*" -o -name "q.so" -o -name "eglplatform*" -o -name "libwayland-egl*" \) -type f 2>/dev/null | while read -r f; do
-              base=$(basename "$f")
-              cp "$f" "/out/$base" 2>/dev/null || echo "cp failed: $f"
+            find / -name "libhybris-common*" -not -path "/proc/*" 2>/dev/null | sort | head -20
+            find / -name "q.so" -not -path "/proc/*" 2>/dev/null | head
+            find / -name "eglplatform_wayland.so" -not -path "/proc/*" 2>/dev/null | head
+            find / \( -name "libhybris-common*" -o -name "q.so" -o -name "eglplatform_wayland.so" -o -name "libhybris-eglplatformcommon*" -o -name "libhybris-platformcommon*" \) -not -path "/proc/*" -type f 2>/dev/null | while read -r f; do
+              cp "$f" "/out/$(basename "$f")" 2>/dev/null
             done
             ls -la /out
           '
