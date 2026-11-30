@@ -24,6 +24,14 @@ export SDL_MOUSE_TOUCH_EVENTS=0
 # Sailfish SDL2 is built Wayland-only; make it explicit.
 export SDL_VIDEODRIVER=wayland
 
+# Optional software-GL (Mesa llvmpipe in a private dir — bypasses the Mali
+# GPU/libhybris entirely). Requires scripts/softgl-setup.sh to have run once:
+#   KUBBI_SOFTGL=1 /usr/share/harbour-voxelibre/launch.sh
+if [ "${KUBBI_SOFTGL:-0}" = "1" ] && [ -f /opt/kubbi-mesa/usr/lib64/libEGL.so.1 ]; then
+    export LD_LIBRARY_PATH="/opt/kubbi-mesa/usr/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    export LIBGL_ALWAYS_SOFTWARE=1
+fi
+
 mkdir -p "$USER_PATH"
 
 # First start: seed a phone-friendly config if none exists yet.

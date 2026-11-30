@@ -203,6 +203,13 @@ if [ ! -f "$LAUNCH" ]; then
 fi
 
 echo "[4/5] Kører VoxeLibre højst ${RUN_SECS}s med --go (verden loades straks; ingen 'timeout' på SFOS) ..."
+# Valgfri software-GL (Mesa llvmpipe i privat mappe — rører ikke Mali/libhybris):
+# kræv at scripts/softgl-setup.sh er kørt først, så sættes KUBBI_SOFTGL=1.
+if [ "${KUBBI_SOFTGL:-0}" = "1" ] && [ -f /opt/kubbi-mesa/usr/lib64/libEGL.so.1 ]; then
+    export LD_LIBRARY_PATH="/opt/kubbi-mesa/usr/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    export LIBGL_ALWAYS_SOFTWARE=1
+    echo "KUBBI_SOFTGL=1 aktiv: LD_LIBRARY_PATH=/opt/kubbi-mesa/usr/lib64 (Mesa llvmpipe)"
+fi
 sh "$LAUNCH" --go > "$RUN_LOG" 2>&1 &
 PID=$!
 i=0
@@ -277,41 +284,68 @@ sidste=$(tail -n 5 "$DEBUG_TXT" 2>/dev/null)
     echo "=============================================================="
 } > "$RAPPORT"
 
-# Ved FAIL: kør automatisk en gdb-backtrace (hvis gdb er installeret), så
-# crash-stedet kommer med i rapporten med det samme.
-if [ "$resultat" = "FAIL" ] && command -v gdb >/dev/null 2>&1; then
-    echo "Crash detekteret — kører gdb-backtrace (højst 60s) ..."
-    cp /usr/share/harbour-voxelibre/minetest.conf /tmp/minetest-gdb.conf 2>/dev/null || true
-    echo "opengl_debug = true" >> /tmp/minetest-gdb.conf
-    export MINETEST_USER_PATH="$USER_PATH"
-    export SDL_VIDEODRIVER=wayland
-    gdb -batch -ex 'set pagination off' -ex run -ex 'bt 25' \
-        --args /usr/bin/luanti --gameid voxelibre --config /tmp/minetest-gdb.conf --go \
-        > /tmp/voxelibre-gdb.log 2>&1 &
-    GPID=$!
-    j=0
-    while [ "$j" -lt 60 ] && kill -0 "$GPID" 2>/dev/null; do
-        sleep 1
-        j=$((j + 1))
-    done
-    kill -9 "$GPID" 2>/dev/null
-    pkill -9 -f '/usr/bin/luanti' 2>/dev/null
-    wait "$GPID" 2>/dev/null
+# --- Miljø (altid med i rapporten): GL-stack på enheden ---
+{
+    echo
+    echo "--- GL-stack på enheden ---"
+    echo "[rpm -qa mesa/hybris/egl/gles]"
+    rpm -qa 2>/dev/null | grep -iE 'mesa|hybris|egl|gles' | head -n 15
+    echo "[ls /usr/lib64 (egl/gles/hybris)]"
+    ls /usr/lib64/ 2>/dev/null | grep -iE '^lib(egl|gles|hybris)' | head -n 15
+    echo "[pkcon search mesa]"
+    pkcon search mesa 2>/dev/null | head -n 8
+} >> "$RAPPORT"
+
+# --- Udvidet automatisk diagnostik ved FAIL ---
+if [ "$resultat" = "FAIL" ]; then
+    # 1) gdb: signal + faultende instruction (x/i $pc) + memory mappings + bt
+    if command -v gdb >/dev/null 2>&1; then
+        echo "Crash — kører gdb-diagnose (x/i \$pc + mappings + bt, højst 90s) ..."
+        cp /usr/share/harbour-voxelibre/minetest.conf /tmp/minetest-gdb.conf 2>/dev/null || true
+        echo "opengl_debug = true" >> /tmp/minetest-gdb.conf
+        export MINETEST_USER_PATH="$USER_PATH"
+        export SDL_VIDEODRIVER=wayland
+        gdb -batch -ex 'set pagination off' -ex run -ex 'x/i $pc' -ex 'info proc mappings' -ex 'bt 25' \
+            --args /usr/bin/luanti --gameid voxelibre --config /tmp/minetest-gdb.conf --go \
+            > /tmp/voxelibre-gdb.log 2>&1 &
+        GPID=$!
+        j=0
+        while [ "$j" -lt 90 ] && kill -0 "$GPID" 2>/dev/null; do
+            sleep 1
+            j=$((j + 1))
+        done
+        kill -9 "$GPID" 2>/dev/null
+        pkill -9 -f '/usr/bin/luanti' 2>/dev/null
+        wait "$GPID" 2>/dev/null
+        {
+            echo
+            echo "--- gdb ved crash: signal / faultende instruction / bt ---"
+            grep -E 'received signal|=>|#[0-9]+ ' /tmp/voxelibre-gdb.log 2>/dev/null | head -n 35
+            echo "-- mappings (hybris/EGL/GLES/mali/luanti) --"
+            grep -iE 'libhybris|libEGL|libGLES|mali|luanti' /tmp/voxelibre-gdb.log 2>/dev/null | head -n 20
+        } >> "$RAPPORT"
+    fi
+    # 2) run-log omkring første 'texture not created' + head/tail
     {
         echo
-        echo "--- gdb backtrace ved crash ---"
-        grep -E 'Program received|signal SIG|#[0-9]+ ' /tmp/voxelibre-gdb.log 2>/dev/null | tail -n 30
+        echo "--- run-log omkring første 'texture not created' ---"
+        n=$(grep -m1 -n 'texture not created' "$RUN_LOG" 2>/dev/null | cut -d: -f1)
+        if [ -n "$n" ] && [ "$n" -gt 1 ]; then
+            lo=$(( n > 8 ? n - 8 : 1 ))
+            sed -n "${lo},${n}p" "$RUN_LOG" 2>/dev/null
+        fi
+        echo "--- run-log head/tail ---"
+        head -n 2 "$RUN_LOG" 2>/dev/null
+        tail -n 3 "$RUN_LOG" 2>/dev/null
     } >> "$RAPPORT"
 fi
 
-# Mali-linjer fra dmesg (valgfrit, tilføjes bagefter): prøv først uden root;
-# ellers devel-su — kodeord promptes på terminalen. Ctrl+C er nu sikkert:
-# kernrapporten ligger allerede i $RAPPORT.
-trap 'echo; echo "Afbrudt — kernrapport ligger allerede i $RAPPORT"; exit 130' INT
-echo "[5/5] Henter Mali-linjer fra dmesg (valgfrit — tast kodeord hvis spurgt, Ctrl+C = spring over) ..."
-mali=$(dmesg 2>/dev/null | grep -i mali | tail -n 3)
+# --- Mali-linjer fra dmesg (altid; root-frit først, så devel-su) ---
+trap 'echo; echo "Afbrudt — rapport ligger allerede i $RAPPORT"; exit 130' INT
+echo "[5/5] Henter Mali-linjer fra dmesg (tast kodeord hvis spurgt; Ctrl+C = spring over) ..."
+mali=$(dmesg 2>/dev/null | grep -i mali | tail -n 10)
 if [ -z "$mali" ]; then
-    mali=$(devel-su dmesg 2>/dev/null | grep -i mali | tail -n 3) || mali=""
+    mali=$(devel-su dmesg 2>/dev/null | grep -i mali | tail -n 25) || mali=""
 fi
 trap - INT
 {
