@@ -39,7 +39,9 @@
 # KUBBI_CHECK_GLTRACE=0 (spring GL-trace-kørslen over ved FAIL; default kører
 # den luanti igen med LD_PRELOAD=/usr/lib64/kubbi-gltrace.so og viser hvilket
 # GL/EGL-kald der crasher), KUBBI_CHECK_GDB=0 (spring gdb over ved FAIL),
-# KUBBI_SOFTGL=1 (kræver scripts/softgl-setup.sh kørt først).
+# KUBBI_SOFTGL=0 tvinger gammel Mali/libhybris-sti; standard (1) vælger
+# automatisk kubbi-softgl-bundtet (/usr/share/kubbi-softgl/lib), ellers
+# /opt/kubbi-mesa (scripts/softgl-setup.sh).
 #
 # Isolationstest (motor vs. indhold): kør devtest (Luantis indbyggede
 # test-spil, følger med i engine-RPM'en siden v0.1.9) i en FRISK user-path,
@@ -326,12 +328,25 @@ if [ ! -x /usr/bin/luanti ]; then
 fi
 
 echo "[4/5] Kører ${GAMEID} højst ${RUN_SECS}s med --go (verden loades straks; ingen 'timeout' på SFOS) ..."
-# Valgfri software-GL (Mesa llvmpipe i privat mappe — rører ikke Mali/libhybris):
-# kræv at scripts/softgl-setup.sh er kørt først, så sættes KUBBI_SOFTGL=1.
-if [ "${KUBBI_SOFTGL:-0}" = "1" ] && [ -f /opt/kubbi-mesa/usr/lib64/libEGL.so.1 ]; then
-    export LD_LIBRARY_PATH="/opt/kubbi-mesa/usr/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+# Software-GL (Mesa llvmpipe i privat bundt — rører ikke Mali/libhybris) er
+# standard: samme auto-detektion som packaging/launch.sh. KUBBI_SOFTGL=0 tvinger
+# den gamle Mali/libhybris-sti.
+SOFTGL_DIR=""
+if [ "${KUBBI_SOFTGL:-1}" != "0" ]; then
+    for d in /usr/share/kubbi-softgl/lib /opt/kubbi-mesa/usr/lib64; do
+        if [ -f "$d/libEGL.so.1" ]; then SOFTGL_DIR="$d"; break; fi
+    done
+fi
+if [ -n "$SOFTGL_DIR" ]; then
+    export LD_LIBRARY_PATH="$SOFTGL_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
     export LIBGL_ALWAYS_SOFTWARE=1
-    echo "KUBBI_SOFTGL=1 aktiv: LD_LIBRARY_PATH=/opt/kubbi-mesa/usr/lib64 (Mesa llvmpipe)"
+    export GALLIUM_DRIVER=llvmpipe
+    export MESA_LOADER_DRIVER_OVERRIDE=swrast
+    if [ -d "$SOFTGL_DIR/dri" ]; then export LIBGL_DRIVERS_PATH="$SOFTGL_DIR/dri"; fi
+    export EGL_PLATFORM=wayland
+    echo "software-GL (llvmpipe) aktiv: LD_LIBRARY_PATH=$SOFTGL_DIR"
+else
+    echo "software-GL ikke fundet — kører på system-EGL (Mali/libhybris); KUBBI_SOFTGL=0 for samme valg"
 fi
 # Kør luanti direkte (samme env som launch.sh sætter) så KUBBI_CHECK_GAMEID virker.
 export MINETEST_USER_PATH="$USER_PATH"

@@ -6,6 +6,11 @@
 # fra Sailfish-repoet og pakker dem ud i /opt/kubbi-mesa — UDEN at installere
 # dem systemvidt (libhybris/lipstick behøver deres egne libEGL/libGLES).
 #
+# NB: Dette er FALLBACK. Standard er nu pakken kubbi-softgl (samme Mesa-biblioteker
+# i /usr/share/kubbi-softgl/lib, bygget i CI fra SDK-målet), som installeres
+# sammen med luanti/harbour-voxelibre af scripts/install.sh. Kør kun dette
+# script, hvis kubbi-softgl ikke findes i releasen.
+#
 # Bagefter kan spillet køres med software-GL via:
 #   KUBBI_SOFTGL=1 sh /tmp/kubbi-check.sh v0.1.7      (on-device check)
 #   KUBBI_SOFTGL=1 /usr/share/harbour-voxelibre/launch.sh   (app-grid, hvis

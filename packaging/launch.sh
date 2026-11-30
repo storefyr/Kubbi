@@ -24,12 +24,29 @@ export SDL_MOUSE_TOUCH_EVENTS=0
 # Sailfish SDL2 is built Wayland-only; make it explicit.
 export SDL_VIDEODRIVER=wayland
 
-# Optional software-GL (Mesa llvmpipe in a private dir — bypasses the Mali
-# GPU/libhybris entirely). Requires scripts/softgl-setup.sh to have run once:
-#   KUBBI_SOFTGL=1 /usr/share/harbour-voxelibre/launch.sh
-if [ "${KUBBI_SOFTGL:-0}" = "1" ] && [ -f /opt/kubbi-mesa/usr/lib64/libEGL.so.1 ]; then
-    export LD_LIBRARY_PATH="/opt/kubbi-mesa/usr/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+# Software-GL (Mesa llvmpipe) is the DEFAULT render path on Jolla Phone 2026:
+# the Mali/libhybris EGL stack SIGSEGVs on this device when a real GL context
+# is created (world join), so the game instead gets a pure-CPU GL context that
+# Mesa's Wayland EGL platform presents via wl_shm — the Mali driver is never
+# loaded (the Fastgrundr principle; see storefyr/Smidr). The Mesa libs live in
+# a private bundle and are picked up via LD_LIBRARY_PATH; the system libhybris
+# stack stays untouched. KUBBI_SOFTGL=0 forces the old Mali/libhybris path.
+SOFTGL_DIR=""
+if [ "${KUBBI_SOFTGL:-1}" != "0" ]; then
+    for d in /usr/share/kubbi-softgl/lib /opt/kubbi-mesa/usr/lib64; do
+        if [ -f "$d/libEGL.so.1" ]; then SOFTGL_DIR="$d"; break; fi
+    done
+fi
+if [ -n "$SOFTGL_DIR" ]; then
+    export LD_LIBRARY_PATH="$SOFTGL_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
     export LIBGL_ALWAYS_SOFTWARE=1
+    export GALLIUM_DRIVER=llvmpipe
+    export MESA_LOADER_DRIVER_OVERRIDE=swrast
+    if [ -d "$SOFTGL_DIR/dri" ]; then export LIBGL_DRIVERS_PATH="$SOFTGL_DIR/dri"; fi
+    export EGL_PLATFORM=wayland
+    echo "[launch] software-GL (llvmpipe) active: $SOFTGL_DIR" >&2
+else
+    echo "[launch] no software-GL bundle found — falling back to system EGL (Mali/libhybris); KUBBI_SOFTGL=0 forces this path" >&2
 fi
 
 mkdir -p "$USER_PATH"

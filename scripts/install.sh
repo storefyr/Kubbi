@@ -13,11 +13,14 @@
 # Valgfrit argument = ønsket release-tag (f.eks. v0.1.4 eller 0.1.4).
 # Hvis releasen ikke findes endnu, ventes der og prøves hver 12. sekund.
 #
-# Scriptet downloader både luanti-*.aarch64.rpm og
+# Scriptet downloader luanti-*.aarch64.rpm og
 # harbour-voxelibre-*.noarch.rpm fra GitHub-releasen og installerer dem med
 # `rpm -Uvh --replacepkgs` (så samme versionsnummer også overskrives —
 # ellers nægter pkcon at "opgradere" v0.1.0 -> v0.1.4 med samme Release).
-# Bagefter verificeres med rpm -q at begge pakker faktisk er installeret.
+# Hvis releasen også indeholder kubbi-softgl-*.aarch64.rpm (Mesa llvmpipe
+# software-GL-bundt — standard-renderstien, der omgår den ustabile
+# Mali/libhybris-EGL), downloades og installeres den også.
+# Bagefter verificeres med rpm -q at pakkerne faktisk er installeret.
 # ============================================================================
 set -u
 
@@ -27,6 +30,7 @@ SELF_PATH="scripts/install.sh"
 TRY_REFS="${KUBBI_BRANCH:-} main vibe/voxelibre-sailfish-02fdb3"
 ENGINE_RPM=/tmp/kubbi-luanti.aarch64.rpm
 GAME_RPM=/tmp/kubbi-harbour-voxelibre.noarch.rpm
+SOFTGL_RPM=/tmp/kubbi-softgl.aarch64.rpm
 
 fetch() {
     url="$1"
@@ -78,18 +82,23 @@ else
     API="https://api.github.com/repos/${REPO}/releases/latest"
 fi
 
-echo "[1/3] Henter release-info for ${REPO} ..."
+echo "[1/4] Henter release-info for ${REPO} ..."
 attempt=0
 ENGINE_URL=""
 GAME_URL=""
+SOFTGL_URL=""
 while :; do
     attempt=$((attempt + 1))
     ENGINE_URL=""
     GAME_URL=""
+    SOFTGL_URL=""
     if JSON=$(fetch "$API"); then
         ENGINE_URL=$(printf '%s\n' "$JSON" | grep -oE '"browser_download_url": *"[^"]*luanti-[^"]*\.aarch64\.rpm"' \
             | sed -E 's/^.*"([^"]*)"$/\1/' | sort -V | tail -n 1)
         GAME_URL=$(printf '%s\n' "$JSON" | grep -oE '"browser_download_url": *"[^"]*harbour-voxelibre-[^"]*\.noarch\.rpm"' \
+            | sed -E 's/^.*"([^"]*)"$/\1/' | sort -V | tail -n 1)
+        # softgl-bundtet er valgfrit (ældre releases har det ikke)
+        SOFTGL_URL=$(printf '%s\n' "$JSON" | grep -oE '"browser_download_url": *"[^"]*kubbi-softgl-[^"]*\.aarch64\.rpm"' \
             | sed -E 's/^.*"([^"]*)"$/\1/' | sort -V | tail -n 1)
     fi
     if [ -n "$ENGINE_URL" ] && [ -n "$GAME_URL" ]; then
@@ -104,18 +113,23 @@ while :; do
 done
 echo "Engine-RPM: ${ENGINE_URL##*/}"
 echo "Spil-RPM:   ${GAME_URL##*/}"
+if [ -n "$SOFTGL_URL" ]; then echo "SoftGL-RPM: ${SOFTGL_URL##*/}"; else echo "SoftGL-RPM: (ikke i denne release — spillet falder tilbage til system-EGL)"; fi
 
-echo "[2/3] Downloader RPM'er ..."
+echo "[2/4] Downloader RPM'er ..."
 fetch "$ENGINE_URL" "$ENGINE_RPM" || { echo "Fejl: download af engine-RPM fejlede." >&2; exit 1; }
 fetch "$GAME_URL" "$GAME_RPM"   || { echo "Fejl: download af spil-RPM fejlede." >&2; exit 1; }
+if [ -n "$SOFTGL_URL" ]; then
+    fetch "$SOFTGL_URL" "$SOFTGL_RPM" || { echo "Advarsel: softgl-RPM kunne ikke downloades — fortsætter uden." >&2; SOFTGL_RPM=""; }
+fi
 
-echo "[3/3] Installerer pakker (rpm -Uvh --replacepkgs) ..."
+echo "[3/4] Installerer pakker (rpm -Uvh --replacepkgs) ..."
 install_rpms() {
+    set -- "$ENGINE_RPM" "$GAME_RPM"
+    if [ -n "${SOFTGL_RPM:-}" ]; then set -- "$@" "$SOFTGL_RPM"; fi
     if command -v rpm >/dev/null 2>&1; then
-        devel-su rpm -Uvh --replacepkgs "$ENGINE_RPM" "$GAME_RPM"
+        devel-su rpm -Uvh --replacepkgs "$@"
     else
-        devel-su pkcon install-local -y --allow-untrusted "$ENGINE_RPM"
-        devel-su pkcon install-local -y --allow-untrusted "$GAME_RPM"
+        for r in "$@"; do devel-su pkcon install-local -y --allow-untrusted "$r"; done
     fi
 }
 rc=1
@@ -136,8 +150,14 @@ if [ "$rc" -ne 0 ]; then
     echo "Advarsel: installation returnerede exit $rc — verificerer med rpm -q alligevel." >&2
 fi
 
+echo "[4/4] Verificerer installation ..."
 if rpm -q luanti >/dev/null 2>&1 && rpm -q harbour-voxelibre >/dev/null 2>&1; then
     echo "OK — installeret nu: $(rpm -q luanti harbour-voxelibre | tr '\n' ' ')"
+    if rpm -q kubbi-softgl >/dev/null 2>&1; then
+        echo "software-GL (llvmpipe) aktiv som standard: $(rpm -q kubbi-softgl)"
+    else
+        echo "Bemærk: kubbi-softgl ikke installeret — launcheren falder tilbage til system-EGL (Mali/libhybris)."
+    fi
     echo "Start VoxeLibre fra app-rækken — eller kør røgtjekket:"
     echo "  curl -fsSL https://raw.githubusercontent.com/${REPO}/main/scripts/on-device-check.sh | sh"
     exit 0

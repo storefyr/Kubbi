@@ -80,11 +80,24 @@ jobs:
                   --specfile /home/mersdk/project/rpm/harbour-voxelibre.spec \
                   build -j"$(nproc)"
 
+      - name: Build kubbi-softgl RPM (Mesa llvmpipe software-GL bundle)
+        run: |
+          chmod 777 "$PWD"
+          docker run --rm --privileged \
+              --volume "$PWD":/home/mersdk/project \
+              --workdir /home/mersdk/project \
+              "${IMAGE}" \
+              mb2 -t "${TARGET}" \
+                  --no-fix-version \
+                  --specfile /home/mersdk/project/rpm/kubbi-softgl.spec \
+                  build -j"$(nproc)"
+
       - name: Collect RPMs
         run: |
           mkdir -p release-assets
           cp RPMS/luanti-*.aarch64.rpm release-assets/
           cp RPMS/harbour-voxelibre-*.noarch.rpm release-assets/
+          cp RPMS/kubbi-softgl-*.aarch64.rpm release-assets/
           ls -lh release-assets/
 
       # Remove any previous release for this tag so stale assets from an
@@ -101,6 +114,7 @@ jobs:
           files: |
             release-assets/luanti-*.aarch64.rpm
             release-assets/harbour-voxelibre-*.noarch.rpm
+            release-assets/kubbi-softgl-*.aarch64.rpm
           body: |
             # VoxeLibre 0.92.3 + Luanti 5.12.0 for Sailfish OS
 
@@ -112,6 +126,7 @@ jobs:
             |------|-------------|------|
             | `luanti-5.12.0-*.aarch64.rpm` | Luanti 5.12.0 game engine (client) — SDL2/Wayland, OpenGL ES 2 | ~8 MB |
             | `harbour-voxelibre-0.92.3-*.noarch.rpm` | VoxeLibre 0.92.3 game data + launcher + icons | ~75 MB |
+            | `kubbi-softgl-*.aarch64.rpm` | Mesa llvmpipe software-GL in a private bundle — the launcher uses it by default so the unstable Mali/libhybris EGL is never loaded (wl_shm presentation) | varies |
 
             ## Installation on device
 

@@ -124,3 +124,44 @@ jobs:
         with:
           name: harbour-voxelibre-rpm
           path: RPMS/**/*.rpm
+
+  # Mesa llvmpipe software-GL runtime in a PRIVATE bundle. The Mali/libhybris
+  # EGL stack SIGSEGVs on Jolla Phone 2026, so VoxeLibre renders on the CPU
+  # (llvmpipe) and Mesa's Wayland EGL presents via wl_shm — the GPU driver is
+  # never loaded. Built from the SFOS target's mesa-llvmpipe-* packages inside
+  # the disposable SDK target (they must NOT be installed on the phone itself:
+  # they would overwrite libhybris' libEGL.so.1 and can break Lipstick).
+  softgl:
+    name: Build kubbi-softgl runtime (aarch64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build RPM
+        run: |
+          chmod 777 "$PWD"
+          docker run --rm --privileged \
+              --volume "$PWD":/home/mersdk/project \
+              --workdir /home/mersdk/project \
+              "${IMAGE}" \
+              mb2 -t "${TARGET}" \
+                  --no-fix-version \
+                  --specfile /home/mersdk/project/rpm/kubbi-softgl.spec \
+                  build -j"$(nproc)"
+      - name: Validate kubbi-softgl RPM structure
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends rpm rpm2cpio cpio binutils
+          set -e
+          RPM="$(ls "$PWD"/RPMS/*.rpm 2>/dev/null || ls "$PWD"/RPMS/*/*.rpm)"
+          echo "Validerer $RPM"
+          rpm -qp --info "$RPM" | grep -q "Architecture: aarch64"
+          rpm -qpl "$RPM" | grep -q "^/usr/share/kubbi-softgl/lib/libEGL.so.1"
+          rm -rf /tmp/rpmx && mkdir -p /tmp/rpmx
+          (cd /tmp/rpmx && rpm2cpio "$RPM" | cpio -idm --quiet)
+          readelf -h /tmp/rpmx/usr/share/kubbi-softgl/lib/libEGL.so.1 | grep -q "Machine:.*AArch64"
+          ls /tmp/rpmx/usr/share/kubbi-softgl/lib/dri/ | grep -qi swrast
+          echo "OK: softgl-RPM med Mesa libEGL (AArch64) + swrast_dri.so"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kubbi-softgl-rpm
+          path: RPMS/**/*.rpm

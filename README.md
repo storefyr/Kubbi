@@ -5,12 +5,35 @@ sandbox game (a [Luanti](https://www.luanti.org/) game) for Sailfish OS,
 targeted at the **Jolla Phone (2026)** (aarch64, Sailfish OS 5.2).
 
 VoxeLibre is not a standalone game — it is game *data* that runs on the Luanti
-engine. This repository therefore produces two RPMs:
+engine. This repository therefore produces three RPMs:
 
 | Package | Contents |
 |---|---|
 | `luanti` | Luanti 5.12.0 client engine, built with the SDL2/Wayland backend and the OpenGL ES 2 renderer (`/usr/bin/luanti`, `/usr/share/luanti`) |
 | `harbour-voxelibre` | VoxeLibre 0.92.3 game data in `/usr/share/luanti/games/voxelibre`, plus a launcher icon, desktop file and a phone-friendly default config |
+| `kubbi-softgl` | Mesa **llvmpipe** software-GL in a private bundle (`/usr/share/kubbi-softgl/lib`) — the default render path, see below |
+
+## Rendering: software-GL (llvmpipe) by default — the Mali/libhybris EGL is bypassed
+
+On Jolla Phone 2026 the Mali GPU stack via libhybris is unstable: creating a GL
+context for a real Wayland window SIGSEGVs inside libhybris/Mali at world join
+(reproduced on-device with `kubbi-gles2-probe`, `kubbi-gltrace.so` and
+gdb — see PR #1). The stable path on this phone is the one proven by
+`storefyr/Fastgrundr`: never load the GPU driver; render on the CPU and present
+via wl_shm.
+
+`kubbi-softgl` therefore bundles the SFOS `mesa-llvmpipe-*` libraries into a
+**private** prefix (they must NOT be installed system-wide — they overwrite
+libhybris' `libEGL.so.1` and can break Lipstick). `launch.sh` prepends
+`/usr/share/kubbi-softgl/lib` to `LD_LIBRARY_PATH` and sets
+`LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe MESA_LOADER_DRIVER_OVERRIDE=swrast
+LIBGL_DRIVERS_PATH=... EGL_PLATFORM=wayland`, so Luanti's GLES2 renderer gets a
+pure-CPU Mesa context and Mesa's Wayland EGL platform presents frames through
+wl_shm. `KUBBI_SOFTGL=0` forces the old Mali/libhybris path for comparison.
+
+Trade-off: CPU rendering is slower than the GPU would be; the default
+`minetest.conf` keeps resolution (`undersampling = 2`), view distance and
+effects low to compensate.
 
 ## Installing on the phone
 
