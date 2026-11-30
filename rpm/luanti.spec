@@ -163,8 +163,17 @@ rm -rf %{buildroot}%{_datadir}/doc
 rm -rf %{buildroot}%{_mandir}
 rm -rf %{buildroot}%{_datadir}/icons
 rm -rf %{buildroot}%{_datadir}/metainfo
-# Games are installed by game packages, not by the engine.
-rm -rf %{buildroot}%{_datadir}/luanti/games
+# Games are installed by game packages, not by the engine — but keep
+# devtest (INSTALL_DEVTEST=ON): a minimal test game used to isolate
+# "any world load dies on this phone" vs "VoxeLibre's texture load".
+if [ -d %{buildroot}%{_datadir}/luanti/games/devtest ]; then
+    mv %{buildroot}%{_datadir}/luanti/games/devtest /tmp/devtest-keep
+    rm -rf %{buildroot}%{_datadir}/luanti/games
+    mkdir -p %{buildroot}%{_datadir}/luanti/games
+    mv /tmp/devtest-keep %{buildroot}%{_datadir}/luanti/games/devtest
+else
+    rm -rf %{buildroot}%{_datadir}/luanti/games
+fi
 
 %files
 %license luanti-%{luanti_version}/LICENSE.txt luanti-%{luanti_version}/COPYING.LESSER
