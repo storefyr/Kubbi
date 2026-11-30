@@ -35,7 +35,7 @@ if [ ! -t 0 ] && [ -z "${KUBBI_REEXEC:-}" ]; then
     for ref in $TRY_REFS; do
         [ -n "$ref" ] || continue
         url="https://raw.githubusercontent.com/${REPO}/${ref}/${SELF_PATH}"
-        if fetch "$url" "$tmp" && [ -s "$tmp" ] && tail -n 1 "$tmp" | grep -q '__KUBBI_SCRIPT_EOF__'; then
+        if fetch "$url" "$tmp" 2>/dev/null && [ -s "$tmp" ] && tail -n 1 "$tmp" | grep -q '__KUBBI_SCRIPT_EOF__'; then
             ok=1; break
         fi
     done
@@ -82,24 +82,18 @@ echo "Starter luanti (gameid=$GAMEID, user path=$USER_PATH), sampler ${SECS}s ..
 ( cd "$USER_PATH" && exec /usr/bin/luanti --gameid "$GAMEID" --config "$CONF" --go ) > "$RUN_LOG" 2>&1 &
 PID=$!
 
-# Root-sampling i baggrunden (én devel-su-prompt): ctx + active_groups pr. sekund
+# Root-sampling i FORGRUNDEN (én devel-su-prompt; i baggrunden kan devel-su
+# ikke læse kodeordet): ctx + active_groups pr. sekund i $SECS sekunder.
 rm -f "$SAMPLES"
-devel-su sh -c "i=0; while [ \$i -lt $SECS ]; do sleep 1; i=\$((i+1)); echo \"--- t=\${i}s ---\" >> $SAMPLES; cat /sys/kernel/debug/mali0/ctx >> $SAMPLES 2>/dev/null; cat /sys/kernel/debug/mali0/active_groups >> $SAMPLES 2>/dev/null; done" 2>/dev/null &
-SUPID=$!
+echo "Sampler ctx/active_groups i ${SECS}s (root — tast kodeord når du bliver spurgt) ..."
+devel-su sh -c "i=0; while [ \$i -lt $SECS ]; do sleep 1; i=\$((i+1)); echo \"--- t=\${i}s ---\" >> $SAMPLES; cat /sys/kernel/debug/mali0/ctx >> $SAMPLES 2>/dev/null; cat /sys/kernel/debug/mali0/active_groups >> $SAMPLES 2>/dev/null; done"
 
-i=0
-while [ "$i" -lt "$SECS" ] && kill -0 "$PID" 2>/dev/null; do
-    sleep 1
-    i=$((i + 1))
-    echo "t=${i}s: luanti lever stadig"
-done
 if kill -0 "$PID" 2>/dev/null; then
     echo "luanti kørte stadig efter ${SECS}s (ingen crash i vinduet) — dræber med -9"
     kill -9 "$PID" 2>/dev/null
 else
     echo "luanti døde inden for ${SECS}s (crash)"
 fi
-wait "$SUPID" 2>/dev/null
 wait "$PID" 2>/dev/null
 
 echo
