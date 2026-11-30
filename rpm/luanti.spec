@@ -23,6 +23,11 @@ Source0:  https://github.com/luanti-org/luanti/archive/refs/tags/%{luanti_versio
 # bisect which factor kills the Mali context; `--modes` prints PROBE_MODES.
 # Staged into rpm/ by the CI workflows from packaging/.
 Source1:  kubbi-gles2-probe.c
+# LD_PRELOAD GL/EGL call-tracer shipped as %{_libdir}/kubbi-gltrace.so:
+# logs every GL/EGL call (incl. via SDL_GL_GetProcAddress overrides) so the
+# on-device check can see WHICH call enters the Mali vendor blob and SIGSEGVs
+# at world join. Staged into rpm/ by the CI workflows from packaging/.
+Source2:  kubbi-gltrace.c
 # Replace fatal assert(name != 0) in IrrlichtMt's texture cache with a
 # graceful skip. On Sailfish OS (Mali-G610 via libhybris) glGenTextures
 # can return 0 under GPU memory pressure when loading heavy texture
@@ -167,11 +172,14 @@ grep -q 'SFL_ASSERT' irr/src/OpenGL/Driver.cpp || { echo 'ERROR: Driver.cpp asse
 %cmake_build
 # Build the standalone GLES2 probe (uses only SDL2 + GLESv2, no engine code).
 gcc -O2 -Wall -o kubbi-gles2-probe "%{SOURCE1}" $(pkg-config --cflags --libs sdl2) -lGLESv2
+# Build the LD_PRELOAD GL/EGL call tracer.
+gcc -O2 -Wall -shared -fPIC -o kubbi-gltrace.so "%{SOURCE2}" -ldl
 
 %install
 cd luanti-%{luanti_version}
 %cmake_install
 install -m 0755 kubbi-gles2-probe "%{buildroot}%{_bindir}/kubbi-gles2-probe"
+install -m 0755 kubbi-gltrace.so "%{buildroot}%{_libdir}/kubbi-gltrace.so"
 # We ship our own .desktop/launcher for the game package; drop upstream's
 # desktop file, icons, metainfo, docs, man pages, and the legacy minetest
 # symlink.
@@ -197,6 +205,7 @@ fi
 %license luanti-%{luanti_version}/LICENSE.txt luanti-%{luanti_version}/COPYING.LESSER
 %{_bindir}/luanti
 %{_bindir}/kubbi-gles2-probe
+%{_libdir}/kubbi-gltrace.so
 %{_datadir}/luanti/
 
 %changelog

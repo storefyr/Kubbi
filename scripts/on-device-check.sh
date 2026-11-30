@@ -36,6 +36,9 @@
 # KUBBI_CHECK_SMALLWIN=1 (320x240 vindue som kubbi-gles2-probe bruger),
 # KUBBI_CHECK_VSYNC=1 (vsync=true), KUBBI_CHECK_PROBE_MATRIX=0 (spring
 # probe-matrix over; default kører den når proben understøtter --modes),
+# KUBBI_CHECK_GLTRACE=0 (spring GL-trace-kørslen over ved FAIL; default kører
+# den luanti igen med LD_PRELOAD=/usr/lib64/kubbi-gltrace.so og viser hvilket
+# GL/EGL-kald der crasher), KUBBI_CHECK_GDB=0 (spring gdb over ved FAIL),
 # KUBBI_SOFTGL=1 (kræver scripts/softgl-setup.sh kørt først).
 #
 # Isolationstest (motor vs. indhold): kør devtest (Luantis indbyggede
@@ -435,12 +438,49 @@ sidste=$(tail -n 5 "$DEBUG_TXT" 2>/dev/null)
 
 # --- Udvidet automatisk diagnostik ved FAIL ---
 if [ "$resultat" = "FAIL" ]; then
+    # Fælles conf til diagnostik-kørslerne (samme overrides som hovedkørslen).
+    cp /usr/share/harbour-voxelibre/minetest.conf /tmp/minetest-gdb.conf 2>/dev/null || true
+    echo "opengl_debug = true" >> /tmp/minetest-gdb.conf
+    apply_check_overrides /tmp/minetest-gdb.conf
+    # 0) GL-trace: kør igen med LD_PRELOAD=kubbi-gltrace.so — loggen viser
+    # præcis HVILKET GL/EGL-kald der går ind i Mali vendor-blob'en og dør
+    # (sidste "->" uden "<-" + "CRASH sig=.. last=.." linje).
+    if [ "${KUBBI_CHECK_GLTRACE:-1}" = "1" ] && [ -f /usr/lib64/kubbi-gltrace.so ]; then
+        echo "GL-trace: kører igen med LD_PRELOAD=kubbi-gltrace.so (højst ${RUN_SECS}s) ..."
+        pkill -9 -f '/usr/bin/luanti' 2>/dev/null
+        sleep 1
+        rm -f /tmp/kubbi-gltrace.log
+        export MINETEST_USER_PATH="$USER_PATH"
+        export SDL_VIDEODRIVER=wayland
+        export LD_PRELOAD=/usr/lib64/kubbi-gltrace.so
+        export KUBBI_GLTRACE=/tmp/kubbi-gltrace.log
+        (cd "$USER_PATH" && exec /usr/bin/luanti --gameid "$GAMEID" --config /tmp/minetest-gdb.conf --go) > /tmp/voxelibre-trace-run.log 2>&1 &
+        TPID=$!
+        i=0
+        while [ "$i" -lt "$RUN_SECS" ] && kill -0 "$TPID" 2>/dev/null; do sleep 1; i=$((i + 1)); done
+        kill -9 "$TPID" 2>/dev/null
+        wait "$TPID" 2>/dev/null
+        TEC=$?
+        unset LD_PRELOAD KUBBI_GLTRACE
+        pkill -9 -f '/usr/bin/luanti' 2>/dev/null
+        {
+            echo
+            echo "--- GL-trace (LD_PRELOAD=kubbi-gltrace.so) — exit=$TEC, $(wc -l < /tmp/kubbi-gltrace.log 2>/dev/null || echo 0) spor-linjer i /tmp/kubbi-gltrace.log ---"
+            echo "-- CRASH-linje(r) --"
+            grep 'CRASH' /tmp/kubbi-gltrace.log 2>/dev/null | tail -n 3
+            echo "-- sidste 40 spor-linjer før crash --"
+            tail -n 40 /tmp/kubbi-gltrace.log 2>/dev/null
+            echo "-- sidste 5 '->' kald (potentielt crash-kald) --"
+            grep -E '^[0-9]+ t[0-9]+ ->' /tmp/kubbi-gltrace.log 2>/dev/null | tail -n 5
+            echo "-- første glGetError/eglGetError != OK --"
+            grep -E 'glGetError=0x[1-9a-f]|eglGetError=0x3' /tmp/kubbi-gltrace.log 2>/dev/null | head -n 5
+            echo "-- første glGenTextures med id=0 (context død) --"
+            grep -E 'glGenTextures ids=0,' /tmp/kubbi-gltrace.log 2>/dev/null | head -n 3
+        } >> "$RAPPORT"
+    fi
     # 1) gdb: signal + faultende instruction (x/i $pc) + memory mappings + bt
-    if command -v gdb >/dev/null 2>&1; then
+    if [ "${KUBBI_CHECK_GDB:-1}" = "1" ] && command -v gdb >/dev/null 2>&1; then
         echo "Crash — kører gdb-diagnose (x/i \$pc + mappings + bt, højst 90s) ..."
-        cp /usr/share/harbour-voxelibre/minetest.conf /tmp/minetest-gdb.conf 2>/dev/null || true
-        echo "opengl_debug = true" >> /tmp/minetest-gdb.conf
-        apply_check_overrides /tmp/minetest-gdb.conf
         export MINETEST_USER_PATH="$USER_PATH"
         export SDL_VIDEODRIVER=wayland
         gdb -batch -ex 'set pagination off' -ex run -ex 'x/i $pc' -ex 'x/8i $pc-16' \

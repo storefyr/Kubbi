@@ -74,6 +74,15 @@ curl -fsSL https://raw.githubusercontent.com/storefyr/Kubbi/main/scripts/on-devi
 #     SDL_VIDEODRIVER=wayland /usr/bin/kubbi-gles2-probe
 # Extra game knobs: KUBBI_CHECK_SMALLWIN=1 (320x240 window like the probe),
 # KUBBI_CHECK_VSYNC=1 (vsync=true), KUBBI_CHECK_PROBE_MATRIX=0 (skip matrix).
+#
+# The engine RPM also ships %{_libdir}/kubbi-gltrace.so (packaging/
+# kubbi-gltrace.c): an LD_PRELOAD shim that logs every GL/EGL call (also via
+# SDL_GL_GetProcAddress/eglGetProcAddress overrides, so IrrlichtMt's function
+# pointers are traced too). On FAIL the check reruns the game with it and the
+# report shows the CRASH line and the last "->call" — i.e. exactly which GL
+# call enters the Mali vendor blob and SIGSEGVs. Manual use:
+#   LD_PRELOAD=/usr/lib64/kubbi-gltrace.so KUBBI_GLTRACE=/tmp/t.log \
+#     /usr/bin/luanti --config ~/.local/share/luanti/minetest.conf --go
 # KUBBI_CHECK_NULLDRV=1 runs the game with video_driver=null (no GL at all) to
 # isolate "crash is in the GL/vendor path" vs "crash is in engine logic".
 # On FAIL the check automatically runs gdb (signal, faulting instruction,
