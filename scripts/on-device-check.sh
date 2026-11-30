@@ -487,6 +487,16 @@ if [ "$resultat" = "FAIL" ]; then
     } >> "$RAPPORT"
 fi
 
+# --- GLES2-probe (hvis engine-RPM'en shipper den): kan telefonen overhovedet
+# oprette GL-objekter i en frisk kontekst? ---
+if [ -x /usr/bin/kubbi-gles2-probe ]; then
+    {
+        echo
+        echo "--- kubbi-gles2-probe (minimal GLES2 smoke test) ---"
+        SDL_VIDEODRIVER=wayland /usr/bin/kubbi-gles2-probe 2>&1 | head -n 20
+    } >> "$RAPPORT"
+fi
+
 # --- Mali-linjer fra dmesg + debugfs (altid; root-frit først, så devel-su) ---
 trap 'echo; echo "Afbrudt — rapport ligger allerede i $RAPPORT"; exit 130' INT
 echo "[5/5] Henter Mali-linjer fra dmesg (tast kodeord hvis spurgt; Ctrl+C = spring over) ..."

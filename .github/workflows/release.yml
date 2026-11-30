@@ -30,6 +30,8 @@ jobs:
           curl -fsSL -o rpm/luanti-5.12.0.tar.gz \
               https://github.com/luanti-org/luanti/archive/refs/tags/5.12.0.tar.gz
           tar -xzf rpm/luanti-5.12.0.tar.gz
+          # Source1 for the engine spec (GLES2 probe) lives in the checkout
+          cp packaging/kubbi-gles2-probe.c rpm/
 
       - name: Build luanti RPM
         run: |

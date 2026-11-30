@@ -15,6 +15,11 @@ URL:      https://www.luanti.org/
 # SHA256 of the tarball:
 #   ec853ac6a0020a38da9e9cecf51717d5b86de70a2e073843abeeeca943f9eac9
 Source0:  https://github.com/luanti-org/luanti/archive/refs/tags/%{luanti_version}.tar.gz
+# Minimal SDL2+GLES2 smoke test shipped as /usr/bin/kubbi-gles2-probe:
+# checks on-device whether glGenTextures/glGenBuffers/FBO/draw/swap work at
+# all in a fresh context (they return 0 / crash in luanti at world join).
+# Staged into rpm/ by the CI workflows from packaging/.
+Source1:  kubbi-gles2-probe.c
 # Replace fatal assert(name != 0) in IrrlichtMt's texture cache with a
 # graceful skip. On Sailfish OS (Mali-G610 via libhybris) glGenTextures
 # can return 0 under GPU memory pressure when loading heavy texture
@@ -110,6 +115,13 @@ grep -q 'VBO alloc failed' irr/src/OpenGL/Driver.cpp || { echo 'ERROR: VBO draw 
 # frames instead; processQueues() runs every frame.
 sed -i 's|while (!m_get_texture_queue.empty()) {|u32 sfl_batch = 0; while (!m_get_texture_queue.empty()) { if (++sfl_batch > 64) break; /* Sailfish: cap texture-upload burst per frame */|' src/client/texturesource.cpp
 grep -q 'sfl_batch' src/client/texturesource.cpp || { echo 'ERROR: texture burst cap not applied' >&2; exit 1; }
+# Guard TextureBufferOutput::activate(): if the render target could not be
+# created (null video driver, or GLES2 whose glGenTextures/glGenFramebuffers
+# fail when the Mali context has no address space), render_target stays NULL
+# and render_target->setTexture() dereferences it -> SIGSEGV at first 3D frame
+# after world join (seen on-device with video_driver=null). Skip instead.
+sed -i 's|render_target = driver->addRenderTarget();|render_target = driver->addRenderTarget();\n\tif (!render_target)\n\t\treturn; /* Sailfish: RTT creation failed (null driver or GL without AS) */|' src/client/render/pipeline.cpp
+grep -q 'RTT creation failed' src/client/render/pipeline.cpp || { echo 'ERROR: null-RT guard not applied' >&2; exit 1; }
 # Also neutralize ALL remaining asserts in IrrlichtMt's sources (e.g.
 # COpenGL3DriverBase::drawBuffers asserting hwvert->Vbo.exists()): when the
 # Mali GPU under libhybris runs out of address space, glGenBuffers /
@@ -150,10 +162,13 @@ grep -q 'SFL_ASSERT' irr/src/OpenGL/Driver.cpp || { echo 'ERROR: Driver.cpp asse
     -DENABLE_OPENGL3=OFF \
     -DUSE_SDL2=ON
 %cmake_build
+# Build the standalone GLES2 probe (uses only SDL2 + GLESv2, no engine code).
+gcc -O2 -Wall -o kubbi-gles2-probe "%{SOURCE1}" $(pkg-config --cflags --libs sdl2) -lGLESv2
 
 %install
 cd luanti-%{luanti_version}
 %cmake_install
+install -m 0755 kubbi-gles2-probe "%{buildroot}%{_bindir}/kubbi-gles2-probe"
 # We ship our own .desktop/launcher for the game package; drop upstream's
 # desktop file, icons, metainfo, docs, man pages, and the legacy minetest
 # symlink.
@@ -178,6 +193,7 @@ fi
 %files
 %license luanti-%{luanti_version}/LICENSE.txt luanti-%{luanti_version}/COPYING.LESSER
 %{_bindir}/luanti
+%{_bindir}/kubbi-gles2-probe
 %{_datadir}/luanti/
 
 %changelog

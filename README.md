@@ -58,6 +58,15 @@ curl -fsSL https://raw.githubusercontent.com/storefyr/Kubbi/main/scripts/on-devi
 #     KUBBI_CHECK_GAMEID=devtest KUBBI_CHECK_USER_PATH=/tmp/kubbi-devtest sh /tmp/kubbi-check.sh v0.1.9
 # devtest PASS + voxelibre FAIL => the game content volume (textures/mods) is
 # the trigger; devtest FAIL too => the engine/GL stack on the phone is.
+#
+# The engine RPM also ships /usr/bin/kubbi-gles2-probe (packaging/
+# kubbi-gles2-probe.c): a minimal SDL2+GLES2 smoke test that reports whether
+# the phone can create GL objects at all (glGenTextures/glGenBuffers/FBO/
+# draw/swap) in a fresh context. The check script runs it automatically and
+# includes the output in the report; run it manually with:
+#   SDL_VIDEODRIVER=wayland /usr/bin/kubbi-gles2-probe
+# KUBBI_CHECK_NULLDRV=1 runs the game with video_driver=null (no GL at all) to
+# isolate "crash is in the GL/vendor path" vs "crash is in engine logic".
 # On FAIL the check automatically runs gdb (signal, faulting instruction,
 # registers, `info symbol`, backtrace resolved to module+offset via mappings)
 # and appends Mali dmesg lines to the report.
