@@ -1,0 +1,167 @@
+name: Build Sailfish OS RPMs
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  TARGET: SailfishOS-5.1.0.11-aarch64
+  IMAGE: ghcr.io/r1tschy/sailfishos-platform-sdk:5.1.0.11-aarch64
+
+jobs:
+  luanti:
+    name: Build luanti engine (aarch64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # mb2 build runs rpmbuild with --noprep, so %prep never executes and
+      # Source0 is never unpacked. Download and extract the source tarball
+      # into the project root so the explicit 'cd luanti-%{version}' in
+      # %build/%install finds it. The tarball is also placed in rpm/ so
+      # rpm's _sourcedir ($PWD/rpm) can resolve Source0 if needed.
+      - name: Fetch and extract luanti source
+        run: |
+          curl -fsSL -o rpm/luanti-5.12.0.tar.gz \
+              https://github.com/luanti-org/luanti/archive/refs/tags/5.12.0.tar.gz
+          tar -xzf rpm/luanti-5.12.0.tar.gz
+          # Source1 for the engine spec (GLES2 probe) lives in the checkout
+          cp packaging/kubbi-gles2-probe.c packaging/kubbi-gltrace.c rpm/
+      - name: Build RPM
+        run: |
+          chmod 777 "$PWD"
+          docker run --rm --privileged \
+              --volume "$PWD":/home/mersdk/project \
+              --workdir /home/mersdk/project \
+              "${IMAGE}" \
+              mb2 -t "${TARGET}" \
+                  --no-fix-version \
+                  --specfile /home/mersdk/project/rpm/luanti.spec \
+                  build -j"$(nproc)"
+      # Structural validation (same idea as storefyr/Fastgrundr): a broken or
+      # wrong-arch package must never leave CI as a green build.
+      - name: Validate luanti RPM structure
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends rpm rpm2cpio cpio binutils
+          set -e
+          RPM="$(ls "$PWD"/RPMS/*.rpm 2>/dev/null || ls "$PWD"/RPMS/*/*.rpm)"
+          echo "Validerer $RPM"
+          rpm -qp --info "$RPM" | grep -q "Architecture: aarch64"
+          rpm -qpl "$RPM" | grep -qx "/usr/bin/luanti"
+          rpm -qpl "$RPM" | grep -q "^/usr/share/luanti/"
+          rm -rf /tmp/rpmx && mkdir -p /tmp/rpmx
+          (cd /tmp/rpmx && rpm2cpio "$RPM" | cpio -idm --quiet)
+          readelf -h /tmp/rpmx/usr/bin/luanti | grep -q "Machine:.*AArch64"
+          echo "OK: ægte aarch64-RPM med /usr/bin/luanti (ELF Machine: AArch64)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: luanti-rpm
+          path: RPMS/**/*.rpm
+
+  voxelibre:
+    name: Build harbour-voxelibre game (noarch)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # mb2 resolves local Source1-7 relative to the spec file (_sourcedir is
+      # the directory containing the spec), so the launcher, desktop file and
+      # icons must sit next to the spec.
+      - name: Stage spec sources
+        run: |
+          cp packaging/launch.sh packaging/minetest.conf packaging/harbour-voxelibre.desktop rpm/
+          cp icons/hicolor/86x86/apps/harbour-voxelibre.png  rpm/harbour-voxelibre-86.png
+          cp icons/hicolor/108x108/apps/harbour-voxelibre.png rpm/harbour-voxelibre-108.png
+          cp icons/hicolor/128x128/apps/harbour-voxelibre.png rpm/harbour-voxelibre-128.png
+          cp icons/hicolor/172x172/apps/harbour-voxelibre.png rpm/harbour-voxelibre-172.png
+      # mb2 build runs rpmbuild with --noprep, so %prep never executes and
+      # Source0 is never unpacked. Download and extract the game data into
+      # the project root so the explicit 'cd VoxeLibre-%{version}' in
+      # %install finds it.
+      - name: Fetch and extract VoxeLibre source
+        run: |
+          curl -fsSL -o rpm/VoxeLibre-0.92.3.tar.gz \
+              https://github.com/VoxeLibre/VoxeLibre/archive/refs/tags/0.92.3.tar.gz
+          tar -xzf rpm/VoxeLibre-0.92.3.tar.gz
+      # Luanti creates one GL texture per PNG (~2874); on the phone's
+      # Mali-G610 under libhybris that allocation burst kills the GL context
+      # on world load. Shrink in-game textures to max 16x16 (native size).
+      - name: Downscale game textures to 16x16 (Mali GPU memory)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends imagemagick
+          sh tools/downscale-textures.sh VoxeLibre-0.92.3/textures
+      - name: Build RPM
+        run: |
+          chmod 777 "$PWD"
+          docker run --rm --privileged \
+              --volume "$PWD":/home/mersdk/project \
+              --workdir /home/mersdk/project \
+              "${IMAGE}" \
+              mb2 -t "${TARGET}" \
+                  --no-fix-version \
+                  --specfile /home/mersdk/project/rpm/harbour-voxelibre.spec \
+                  build -j"$(nproc)"
+      # Structural validation: noarch game package must carry the launcher,
+      # desktop file, icons, game data and its dependency on the engine.
+      - name: Validate harbour-voxelibre RPM structure
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends rpm
+          set -e
+          RPM="$(ls "$PWD"/RPMS/*.rpm 2>/dev/null || ls "$PWD"/RPMS/*/*.rpm)"
+          echo "Validerer $RPM"
+          rpm -qp --info "$RPM" | grep -q "Architecture: noarch"
+          rpm -qpR "$RPM" | grep -q "^luanti"
+          rpm -qpl "$RPM" | grep -qx "/usr/share/harbour-voxelibre/launch.sh"
+          rpm -qpl "$RPM" | grep -qx "/usr/share/harbour-voxelibre/minetest.conf"
+          rpm -qpl "$RPM" | grep -qx "/usr/share/applications/harbour-voxelibre.desktop"
+          rpm -qpl "$RPM" | grep -q "icons/hicolor/172x172/apps/harbour-voxelibre.png"
+          rpm -qpl "$RPM" | grep -q "games/voxelibre/game.conf"
+          echo "OK: noarch-RPM med launcher, desktop, ikoner, spildata og Requires: luanti"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: harbour-voxelibre-rpm
+          path: RPMS/**/*.rpm
+
+  # Mesa llvmpipe software-GL runtime in a PRIVATE bundle. The Mali/libhybris
+  # EGL stack SIGSEGVs on Jolla Phone 2026, so VoxeLibre renders on the CPU
+  # (llvmpipe) and Mesa's Wayland EGL presents via wl_shm — the GPU driver is
+  # never loaded. Built from the SFOS target's mesa-llvmpipe-* packages inside
+  # the disposable SDK target (they must NOT be installed on the phone itself:
+  # they would overwrite libhybris' libEGL.so.1 and can break Lipstick).
+  softgl:
+    name: Build kubbi-softgl runtime (aarch64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build RPM
+        run: |
+          chmod 777 "$PWD"
+          docker run --rm --privileged \
+              --volume "$PWD":/home/mersdk/project \
+              --workdir /home/mersdk/project \
+              "${IMAGE}" \
+              mb2 -t "${TARGET}" \
+                  --no-fix-version \
+                  --specfile /home/mersdk/project/rpm/kubbi-softgl.spec \
+                  build -j"$(nproc)"
+      - name: Validate kubbi-softgl RPM structure
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends rpm rpm2cpio cpio binutils
+          set -e
+          RPM="$(ls "$PWD"/RPMS/*.rpm 2>/dev/null || ls "$PWD"/RPMS/*/*.rpm)"
+          echo "Validerer $RPM"
+          rpm -qp --info "$RPM" | grep -q "Architecture: aarch64"
+          rpm -qpl "$RPM" | grep -q "^/usr/share/kubbi-softgl/lib/libEGL.so.1"
+          rm -rf /tmp/rpmx && mkdir -p /tmp/rpmx
+          (cd /tmp/rpmx && rpm2cpio "$RPM" | cpio -idm --quiet)
+          readelf -h /tmp/rpmx/usr/share/kubbi-softgl/lib/libEGL.so.1 | grep -q "Machine:.*AArch64"
+          ls /tmp/rpmx/usr/share/kubbi-softgl/lib/ /tmp/rpmx/usr/share/kubbi-softgl/lib/dri/ 2>/dev/null | grep -qiE "gallium|swrast"
+          echo "OK: softgl-RPM med Mesa libEGL (AArch64) + swrast (libgallium/swrast_dri)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kubbi-softgl-rpm
+          path: RPMS/**/*.rpm
