@@ -12,9 +12,9 @@ export SDL_VIDEODRIVER=wayland
 echo "=== DIAGNOSE START $(date '+%H:%M:%S') ==="
 echo ""
 
-echo "--- gdb (kører spillet, crasher med vilje) ---"
-gdb -batch -ex 'set pagination off' -ex run -ex 'bt 20' \
-    --args /usr/bin/luanti --gameid voxelibre --config "$TMPCONF" 2>&1 \
+echo "--- gdb (kører spillet med --go = join verden med det samme) ---"
+gdb -batch -ex 'set pagination off' -ex run -ex 'bt 30' \
+    --args /usr/bin/luanti --gameid voxelibre --config "$TMPCONF" --go 2>&1 \
   | grep -E 'Program received|signal SIG|#[0-9]+|Assertion|assert|exited'
 echo ""
 

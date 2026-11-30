@@ -271,6 +271,33 @@ sidste=$(tail -n 5 "$DEBUG_TXT" 2>/dev/null)
     echo "=============================================================="
 } > "$RAPPORT"
 
+# Ved FAIL: kør automatisk en gdb-backtrace (hvis gdb er installeret), så
+# crash-stedet kommer med i rapporten med det samme.
+if [ "$resultat" = "FAIL" ] && command -v gdb >/dev/null 2>&1; then
+    echo "Crash detekteret — kører gdb-backtrace (højst 60s) ..."
+    cp /usr/share/harbour-voxelibre/minetest.conf /tmp/minetest-gdb.conf 2>/dev/null || true
+    echo "opengl_debug = true" >> /tmp/minetest-gdb.conf
+    export MINETEST_USER_PATH="$USER_PATH"
+    export SDL_VIDEODRIVER=wayland
+    gdb -batch -ex 'set pagination off' -ex run -ex 'bt 25' \
+        --args /usr/bin/luanti --gameid voxelibre --config /tmp/minetest-gdb.conf --go \
+        > /tmp/voxelibre-gdb.log 2>&1 &
+    GPID=$!
+    j=0
+    while [ "$j" -lt 60 ] && kill -0 "$GPID" 2>/dev/null; do
+        sleep 1
+        j=$((j + 1))
+    done
+    kill "$GPID" 2>/dev/null
+    pkill -f '/usr/bin/luanti' 2>/dev/null
+    wait "$GPID" 2>/dev/null
+    {
+        echo
+        echo "--- gdb backtrace ved crash ---"
+        grep -E 'Program received|signal SIG|#[0-9]+ ' /tmp/voxelibre-gdb.log 2>/dev/null | tail -n 30
+    } >> "$RAPPORT"
+fi
+
 # Mali-linjer fra dmesg (valgfrit, tilføjes bagefter): prøv først uden root;
 # ellers devel-su — kodeord promptes på terminalen. Ctrl+C er nu sikkert:
 # kernrapporten ligger allerede i $RAPPORT.

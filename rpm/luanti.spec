@@ -91,6 +91,15 @@ cd luanti-%{luanti_version}
 # substitution did not apply.
 sed -i 's|assert(name != 0);|if (name == 0) return false; /* Sailfish Mali GPU-OOM guard */|' irr/src/COpenGLCoreCacheHandler.h
 grep -q 'Sailfish Mali GPU-OOM guard' irr/src/COpenGLCoreCacheHandler.h || { echo 'ERROR: GPU-OOM guard not applied' >&2; exit 1; }
+# Targeted guards in the 3D draw path: when a VBO allocation fails
+# (glGenBuffers returned 0 under Mali GPU pressure), binding buffer 0 and
+# drawing anyway makes the driver dereference a near-null client pointer
+# (SIGSEGV, seen on-device as exit 139). Skip the draw instead.
+sed -i 's|assert(hwvert->Vbo.exists());|if (!hwvert->Vbo.exists()) return; /* Sailfish: VBO alloc failed, skip draw */|' irr/src/OpenGL/Driver.cpp
+sed -i 's|assert(hwidx->Vbo.exists());|if (!hwidx->Vbo.exists()) return; /* Sailfish: same */|' irr/src/OpenGL/Driver.cpp
+sed -i 's|assert(QuadIndexVBO.exists());|if (!QuadIndexVBO.exists()) return; /* Sailfish */|' irr/src/OpenGL/Driver.cpp
+sed -i 's|assert(6 \* drawCount \* sizeof(u16) <= QuadIndexVBO.getSize());|if (6 * drawCount * sizeof(u16) > QuadIndexVBO.getSize()) return; /* Sailfish: quad VBO missing */|' irr/src/OpenGL/Driver.cpp
+grep -q 'VBO alloc failed' irr/src/OpenGL/Driver.cpp || { echo 'ERROR: VBO draw guards not applied' >&2; exit 1; }
 # Also neutralize ALL remaining asserts in IrrlichtMt's sources (e.g.
 # COpenGL3DriverBase::drawBuffers asserting hwvert->Vbo.exists()): when the
 # Mali GPU under libhybris runs out of address space, glGenBuffers /
