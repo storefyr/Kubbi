@@ -34,6 +34,8 @@
 # friske default fra pakken — ellers back'es den op og gendannes bagefter).
 # ============================================================================
 set -u
+# Ingen core dumps (de fylder /tmp på telefonen) — jf. Malmfeida-erfaring.
+ulimit -c 0 2>/dev/null || true
 
 REPO="storefyr/Kubbi"
 SELF_PATH="scripts/on-device-check.sh"
@@ -187,8 +189,10 @@ fi
 mv "$DEBUG_TXT" "$DEBUG_TXT.kubbi-pre" 2>/dev/null || true
 
 # Sørg for at ingen gammel luanti hænger og slås om GPU'en.
+# NB: brug -9 — SIGTERM kan crashe libhybris' exit-path (ServerWaylandBuffer
+# use-after-free, set i Malmfeida release 20), så vi aldrig får falsk FAIL.
 if command -v pkill >/dev/null 2>&1; then
-    pkill -f '/usr/bin/luanti' 2>/dev/null
+    pkill -9 -f '/usr/bin/luanti' 2>/dev/null
     sleep 1
 fi
 
@@ -212,7 +216,9 @@ done
 ALIVE=nej
 if kill -0 "$PID" 2>/dev/null; then
     ALIVE=ja
-    kill "$PID" 2>/dev/null
+    # kill -9 (ikke TERM): libhybris' nedlukning kan crashe med SIGSEGV —
+    # det er luk-ned-støj, ikke et spil-crash (Malmfeida release 20/21).
+    kill -9 "$PID" 2>/dev/null
 fi
 wait "$PID" 2>/dev/null
 EXIT_KODE=$?
@@ -255,7 +261,7 @@ sidste=$(tail -n 5 "$DEBUG_TXT" 2>/dev/null)
     echo "Dato:        $(date '+%Y-%m-%d %H:%M:%S')"
     echo "RPMs:        $ENGINE_NAME + $GAME_NAME"
     echo "Installeret: $INSTALLED"
-    echo "Kørsel:      exit=$EXIT_KODE efter højst ${RUN_SECS}s (143=dræbt efter tiden=kørte stabilt; 134=SIGABRT; 139=SIGSEGV)"
+    echo "Kørsel:      exit=$EXIT_KODE efter højst ${RUN_SECS}s (137=KILL efter tiden=kørte stabilt; dræbes med -9 fordi TERM kan crashe libhybris ved nedlukning; 134=SIGABRT; 139=SIGSEGV)"
     echo "Verden:      findes=${HAS_WORLD} (migreret fra ~/.minetest: ${MIGRERET}), joinet: ${joined}"
     echo
     echo "[1] Process overlevde hele kørslen ..... $s1"
@@ -288,8 +294,8 @@ if [ "$resultat" = "FAIL" ] && command -v gdb >/dev/null 2>&1; then
         sleep 1
         j=$((j + 1))
     done
-    kill "$GPID" 2>/dev/null
-    pkill -f '/usr/bin/luanti' 2>/dev/null
+    kill -9 "$GPID" 2>/dev/null
+    pkill -9 -f '/usr/bin/luanti' 2>/dev/null
     wait "$GPID" 2>/dev/null
     {
         echo
