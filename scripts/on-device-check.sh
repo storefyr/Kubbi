@@ -233,6 +233,15 @@ HAS_WORLD=nej
 if [ -n "$(ls -A "$USER_PATH/worlds" 2>/dev/null)" ]; then
     HAS_WORLD=ja
 fi
+# --go fejler hårdt (exit med "Provided world path doesn't exist") hvis verden
+# ikke findes — opret derfor en tom verden, så isolations-test i frisk
+# user-path faktisk når ind i spillet.
+if [ "$HAS_WORLD" = nej ]; then
+    mkdir -p "$USER_PATH/worlds/world"
+    printf 'gameid = %s\nbackend = sqlite3\n' "$GAMEID" > "$USER_PATH/worlds/world/world.mt"
+    HAS_WORLD=ja
+    echo "Oprettede tom verden: $USER_PATH/worlds/world (gameid=$GAMEID, backend=sqlite3)"
+fi
 
 # Config: test releasen som den shipper — brug frisk default fra pakken.
 # Eksisterende minetest.conf back'es op og gendannes efter kørslen.
