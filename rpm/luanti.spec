@@ -1,5 +1,8 @@
 %define luanti_version 5.12.0
 %global debug_package %{nil}
+# Keep .symtab in the binary (test builds): lets gdb on the phone resolve
+# backtrace frames to function names instead of bare addresses.
+%global __strip /bin/true
 
 Name:     luanti
 Version:  %{luanti_version}
@@ -124,13 +127,13 @@ grep -q 'SFL_ASSERT' irr/src/OpenGL/Driver.cpp || { echo 'ERROR: Driver.cpp asse
 # toolchain omits it (asserts must never abort a release build on device).
 %cmake \
     -DCMAKE_BUILD_TYPE=Release \
-    -DCMAKE_C_FLAGS_RELEASE="-O2 -DNDEBUG" \
-    -DCMAKE_CXX_FLAGS_RELEASE="-O2 -DNDEBUG" \
+    -DCMAKE_C_FLAGS_RELEASE="-O2 -DNDEBUG -g" \
+    -DCMAKE_CXX_FLAGS_RELEASE="-O2 -DNDEBUG -g" \
     -DBUILD_CLIENT=ON \
     -DBUILD_SERVER=OFF \
     -DBUILD_UNITTESTS=OFF \
     -DBUILD_BENCHMARKS=OFF \
-    -DINSTALL_DEVTEST=OFF \
+    -DINSTALL_DEVTEST=ON \
     -DENABLE_CURL=ON \
     -DENABLE_GETTEXT=OFF \
     -DENABLE_SOUND=ON \

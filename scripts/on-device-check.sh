@@ -42,7 +42,7 @@ SELF_PATH="scripts/on-device-check.sh"
 # Prøv flere refs så én-linjen virker både før og efter PR-merge:
 TRY_REFS="${KUBBI_BRANCH:-} main vibe/voxelibre-sailfish-02fdb3"
 RUN_SECS="${RUN_SECS:-40}"
-LAUNCH=/usr/share/harbour-voxelibre/launch.sh
+GAMEID="${KUBBI_CHECK_GAMEID:-voxelibre}"
 USER_PATH="$HOME/.local/share/luanti"
 DEBUG_TXT="$USER_PATH/debug.txt"
 RUN_LOG=/tmp/voxelibre-check-run.log
@@ -195,16 +195,18 @@ fi
 
 # Config: test releasen som den shipper — brug frisk default fra pakken.
 # Eksisterende minetest.conf back'es op og gendannes efter kørslen.
+# (KEEP_CONF=1: brug eksisterende conf som den er, ingen overrides.)
 CONF_BAK=""
-if [ -z "${KUBBI_CHECK_KEEP_CONF:-}" ] && [ -f "$USER_PATH/minetest.conf" ]; then
-    CONF_BAK="$USER_PATH/minetest.conf.kubbi-check-bak"
-    mv "$USER_PATH/minetest.conf" "$CONF_BAK"
-fi
-# Test-overrides (KUBBI_CHECK_WINDOWED / KUBBI_CHECK_NO_RTT): skriv pakkens
-# default-conf selv, så launcher'en ikke seeder, og læg overrides oveni.
-if [ "${KUBBI_CHECK_WINDOWED:-0}" = "1" ] || [ "${KUBBI_CHECK_NO_RTT:-0}" = "1" ]; then
-    if cp /usr/share/harbour-voxelibre/minetest.conf "$USER_PATH/minetest.conf" 2>/dev/null; then
-        apply_check_overrides "$USER_PATH/minetest.conf"
+if [ -z "${KUBBI_CHECK_KEEP_CONF:-}" ]; then
+    if [ -f "$USER_PATH/minetest.conf" ]; then
+        CONF_BAK="$USER_PATH/minetest.conf.kubbi-check-bak"
+        mv "$USER_PATH/minetest.conf" "$CONF_BAK"
+    fi
+    if [ -f /usr/share/harbour-voxelibre/minetest.conf ]; then
+        cp /usr/share/harbour-voxelibre/minetest.conf "$USER_PATH/minetest.conf"
+    fi
+    apply_check_overrides "$USER_PATH/minetest.conf"
+    if [ "${KUBBI_CHECK_WINDOWED:-0}" = "1" ] || [ "${KUBBI_CHECK_NO_RTT:-0}" = "1" ]; then
         echo "Test-overrides aktive: windowed=${KUBBI_CHECK_WINDOWED:-0} no_rtt=${KUBBI_CHECK_NO_RTT:-0}"
     fi
 fi
@@ -220,13 +222,13 @@ if command -v pkill >/dev/null 2>&1; then
     sleep 1
 fi
 
-if [ ! -f "$LAUNCH" ]; then
-    echo "FEJL: $LAUNCH findes ikke — launcher ikke installeret korrekt." >&2
-    echo "FEJL: $LAUNCH mangler" > "$RAPPORT"
+if [ ! -x /usr/bin/luanti ]; then
+    echo "FEJL: /usr/bin/luanti findes ikke — pakken luanti ikke installeret korrekt." >&2
+    echo "FEJL: /usr/bin/luanti mangler" > "$RAPPORT"
     exit 1
 fi
 
-echo "[4/5] Kører VoxeLibre højst ${RUN_SECS}s med --go (verden loades straks; ingen 'timeout' på SFOS) ..."
+echo "[4/5] Kører ${GAMEID} højst ${RUN_SECS}s med --go (verden loades straks; ingen 'timeout' på SFOS) ..."
 # Valgfri software-GL (Mesa llvmpipe i privat mappe — rører ikke Mali/libhybris):
 # kræv at scripts/softgl-setup.sh er kørt først, så sættes KUBBI_SOFTGL=1.
 if [ "${KUBBI_SOFTGL:-0}" = "1" ] && [ -f /opt/kubbi-mesa/usr/lib64/libEGL.so.1 ]; then
@@ -234,7 +236,13 @@ if [ "${KUBBI_SOFTGL:-0}" = "1" ] && [ -f /opt/kubbi-mesa/usr/lib64/libEGL.so.1 
     export LIBGL_ALWAYS_SOFTWARE=1
     echo "KUBBI_SOFTGL=1 aktiv: LD_LIBRARY_PATH=/opt/kubbi-mesa/usr/lib64 (Mesa llvmpipe)"
 fi
-sh "$LAUNCH" --go > "$RUN_LOG" 2>&1 &
+# Kør luanti direkte (samme env som launch.sh sætter) så KUBBI_CHECK_GAMEID virker.
+export MINETEST_USER_PATH="$USER_PATH"
+export SDL_VIDEODRIVER=wayland
+export SDL_TOUCH_MOUSE_EVENTS=0
+export SDL_MOUSE_TOUCH_EVENTS=0
+mkdir -p "$USER_PATH"
+(cd "$USER_PATH" && exec /usr/bin/luanti --gameid "$GAMEID" --config "$USER_PATH/minetest.conf" --go) > "$RUN_LOG" 2>&1 &
 PID=$!
 i=0
 while [ "$i" -lt "$RUN_SECS" ] && kill -0 "$PID" 2>/dev/null; do
@@ -266,7 +274,7 @@ crash=${crash:-0}
 texfail=$(grep -c 'texture not created' "$DEBUG_TXT" 2>/dev/null)
 texfail=${texfail:-0}
 joined=nej
-if grep -qE 'joins game|TOCLIENT_MOVE_PLAYER|World created|Automatically selecting world' "$DEBUG_TXT" 2>/dev/null; then
+if grep -qE 'joins game|TOCLIENT_MOVE_PLAYER|World created|Automatically selecting world|ACTION\[Server' "$DEBUG_TXT" 2>/dev/null; then
     joined=ja
 fi
 
@@ -291,6 +299,7 @@ sidste=$(tail -n 5 "$DEBUG_TXT" 2>/dev/null)
     echo "=============================================================="
     echo "Dato:        $(date '+%Y-%m-%d %H:%M:%S')"
     echo "RPMs:        $ENGINE_NAME + $GAME_NAME"
+    echo "Spil:        $GAMEID"
     echo "Installeret: $INSTALLED"
     echo "Kørsel:      exit=$EXIT_KODE efter højst ${RUN_SECS}s (137=KILL efter tiden=kørte stabilt; dræbes med -9 fordi TERM kan crashe libhybris ved nedlukning; 134=SIGABRT; 139=SIGSEGV)"
     echo "Verden:      findes=${HAS_WORLD} (migreret fra ~/.minetest: ${MIGRERET}), joinet: ${joined}"
@@ -332,7 +341,7 @@ if [ "$resultat" = "FAIL" ]; then
         export MINETEST_USER_PATH="$USER_PATH"
         export SDL_VIDEODRIVER=wayland
         gdb -batch -ex 'set pagination off' -ex run -ex 'x/i $pc' -ex 'info proc mappings' -ex 'bt 25' \
-            --args /usr/bin/luanti --gameid voxelibre --config /tmp/minetest-gdb.conf --go \
+            --args /usr/bin/luanti --gameid "$GAMEID" --config /tmp/minetest-gdb.conf --go \
             > /tmp/voxelibre-gdb.log 2>&1 &
         GPID=$!
         j=0
