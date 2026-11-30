@@ -179,6 +179,7 @@ gcc -O2 -Wall -shared -fPIC -o kubbi-gltrace.so "%{SOURCE2}" $(pkg-config --cfla
 cd luanti-%{luanti_version}
 %cmake_install
 install -m 0755 kubbi-gles2-probe "%{buildroot}%{_bindir}/kubbi-gles2-probe"
+mkdir -p "%{buildroot}%{_libdir}"
 install -m 0755 kubbi-gltrace.so "%{buildroot}%{_libdir}/kubbi-gltrace.so"
 # We ship our own .desktop/launcher for the game package; drop upstream's
 # desktop file, icons, metainfo, docs, man pages, and the legacy minetest
