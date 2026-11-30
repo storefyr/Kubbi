@@ -63,6 +63,22 @@ fetch() {
     fi
 }
 
+# Test-overrides skrives til en conf-fil (bruges både til kørslen og gdb):
+#   KUBBI_CHECK_WINDOWED=1  -> vindue 540x1140 i stedet for fullscreen
+#                              (mistænkt: fullscreen/mode-skift ved world-join
+#                               dræber EGL-contexten på libhybris-Wayland)
+#   KUBBI_CHECK_NO_RTT=1    -> undersampling=1 (ingen render-to-texture ved join)
+apply_check_overrides() {
+    c="$1"
+    if [ "${KUBBI_CHECK_WINDOWED:-0}" = "1" ]; then
+        printf 'fullscreen = false\nwindow_maximized = false\nscreen_w = 540\nscreen_h = 1140\n' >> "$c"
+    fi
+    if [ "${KUBBI_CHECK_NO_RTT:-0}" = "1" ]; then
+        printf 'undersampling = 1\n' >> "$c"
+    fi
+    return 0
+}
+
 # Bootstrap til én-linjes-kørsel (curl ... | sh): se install.sh for detaljer.
 # Henter en KOMPLET kopi (EOF-markør tjekkes) og re-exec'er med /dev/tty.
 if [ ! -t 0 ] && [ -z "${KUBBI_REEXEC:-}" ]; then
@@ -184,6 +200,14 @@ if [ -z "${KUBBI_CHECK_KEEP_CONF:-}" ] && [ -f "$USER_PATH/minetest.conf" ]; the
     CONF_BAK="$USER_PATH/minetest.conf.kubbi-check-bak"
     mv "$USER_PATH/minetest.conf" "$CONF_BAK"
 fi
+# Test-overrides (KUBBI_CHECK_WINDOWED / KUBBI_CHECK_NO_RTT): skriv pakkens
+# default-conf selv, så launcher'en ikke seeder, og læg overrides oveni.
+if [ "${KUBBI_CHECK_WINDOWED:-0}" = "1" ] || [ "${KUBBI_CHECK_NO_RTT:-0}" = "1" ]; then
+    if cp /usr/share/harbour-voxelibre/minetest.conf "$USER_PATH/minetest.conf" 2>/dev/null; then
+        apply_check_overrides "$USER_PATH/minetest.conf"
+        echo "Test-overrides aktive: windowed=${KUBBI_CHECK_WINDOWED:-0} no_rtt=${KUBBI_CHECK_NO_RTT:-0}"
+    fi
+fi
 
 # Gammel debug.txt væk, så analysen kun ser denne kørsel.
 mv "$DEBUG_TXT" "$DEBUG_TXT.kubbi-pre" 2>/dev/null || true
@@ -270,6 +294,7 @@ sidste=$(tail -n 5 "$DEBUG_TXT" 2>/dev/null)
     echo "Installeret: $INSTALLED"
     echo "Kørsel:      exit=$EXIT_KODE efter højst ${RUN_SECS}s (137=KILL efter tiden=kørte stabilt; dræbes med -9 fordi TERM kan crashe libhybris ved nedlukning; 134=SIGABRT; 139=SIGSEGV)"
     echo "Verden:      findes=${HAS_WORLD} (migreret fra ~/.minetest: ${MIGRERET}), joinet: ${joined}"
+    echo "Overrides:   windowed=${KUBBI_CHECK_WINDOWED:-0} no_rtt=${KUBBI_CHECK_NO_RTT:-0} softgl=${KUBBI_SOFTGL:-0} keep_conf=${KUBBI_CHECK_KEEP_CONF:-0}"
     echo
     echo "[1] Process overlevde hele kørslen ..... $s1"
     echo "[2] Ingen assertion/SIGABRT/SIGSEGV ... $s2"
@@ -303,6 +328,7 @@ if [ "$resultat" = "FAIL" ]; then
         echo "Crash — kører gdb-diagnose (x/i \$pc + mappings + bt, højst 90s) ..."
         cp /usr/share/harbour-voxelibre/minetest.conf /tmp/minetest-gdb.conf 2>/dev/null || true
         echo "opengl_debug = true" >> /tmp/minetest-gdb.conf
+        apply_check_overrides /tmp/minetest-gdb.conf
         export MINETEST_USER_PATH="$USER_PATH"
         export SDL_VIDEODRIVER=wayland
         gdb -batch -ex 'set pagination off' -ex run -ex 'x/i $pc' -ex 'info proc mappings' -ex 'bt 25' \
