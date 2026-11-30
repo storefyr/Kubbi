@@ -32,9 +32,11 @@ URL:            https://github.com/storefyr/Kubbi
 # everything needed beyond the SFOS base is bundled during the install step.
 AutoReqProv:    no
 
+# Kun pakker der findes i SFOS-målrepoerne: libEGL, libGLESv2, libglapi.
+# (mesa-llvmpipe-libGL/-libGLESv1 findes ikke i målrepoet; glob-beskyttet
+# nedstroms, så libGL.so.1/libGLESv1_CM.so.1 pakkes hvis de alligevel ligger der.)
 BuildRequires:  mesa-llvmpipe-libEGL
 BuildRequires:  mesa-llvmpipe-libGLESv2
-BuildRequires:  mesa-llvmpipe-libGLESv1
 BuildRequires:  mesa-llvmpipe-libglapi
 
 %description
