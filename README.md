@@ -62,9 +62,18 @@ curl -fsSL https://raw.githubusercontent.com/storefyr/Kubbi/main/scripts/on-devi
 # The engine RPM also ships /usr/bin/kubbi-gles2-probe (packaging/
 # kubbi-gles2-probe.c): a minimal SDL2+GLES2 smoke test that reports whether
 # the phone can create GL objects at all (glGenTextures/glGenBuffers/FBO/
-# draw/swap) in a fresh context. The check script runs it automatically and
-# includes the output in the report; run it manually with:
+# draw/swap) in a fresh context. The check script runs it automatically after
+# the game and — on probes that support it — a "matrix" of env-driven modes
+# (fullscreen, GL attrs, vsync, throwaway contexts, 2800-texture burst, RTT,
+# 30 draw+swap frames) to bisect which factor kills the Mali context at
+# world join; one compact line per mode, exit 139 = SIGSEGV reproduced.
+# Run it manually with:
 #   SDL_VIDEODRIVER=wayland /usr/bin/kubbi-gles2-probe
+#   PROBE_FULLSCREEN=1 PROBE_HIDDEN=0 PROBE_RGB=8 PROBE_ALPHA=0 PROBE_DEPTH=24 \
+#     PROBE_NTEX=2800 PROBE_RTT=1 PROBE_SWAPS=30 \
+#     SDL_VIDEODRIVER=wayland /usr/bin/kubbi-gles2-probe
+# Extra game knobs: KUBBI_CHECK_SMALLWIN=1 (320x240 window like the probe),
+# KUBBI_CHECK_VSYNC=1 (vsync=true), KUBBI_CHECK_PROBE_MATRIX=0 (skip matrix).
 # KUBBI_CHECK_NULLDRV=1 runs the game with video_driver=null (no GL at all) to
 # isolate "crash is in the GL/vendor path" vs "crash is in engine logic".
 # On FAIL the check automatically runs gdb (signal, faulting instruction,

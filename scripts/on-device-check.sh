@@ -33,6 +33,9 @@
 # KUBBI_CHECK_KEEP_CONF=1 (brug eksisterende minetest.conf i stedet for den
 # friske default fra pakken — ellers back'es den op og gendannes bagefter),
 # KUBBI_CHECK_WINDOWED=1 / KUBBI_CHECK_NO_RTT=1 (test-overrides),
+# KUBBI_CHECK_SMALLWIN=1 (320x240 vindue som kubbi-gles2-probe bruger),
+# KUBBI_CHECK_VSYNC=1 (vsync=true), KUBBI_CHECK_PROBE_MATRIX=0 (spring
+# probe-matrix over; default kører den når proben understøtter --modes),
 # KUBBI_SOFTGL=1 (kræver scripts/softgl-setup.sh kørt først).
 #
 # Isolationstest (motor vs. indhold): kør devtest (Luantis indbyggede
@@ -78,6 +81,8 @@ fetch() {
 #   KUBBI_CHECK_WINDOWED=1  -> vindue 540x1140 i stedet for fullscreen
 #                              (mistænkt: fullscreen/mode-skift ved world-join
 #                               dræber EGL-contexten på libhybris-Wayland)
+#   KUBBI_CHECK_SMALLWIN=1  -> vindue 320x240 ligesom kubbi-gles2-probe
+#   KUBBI_CHECK_VSYNC=1     -> vsync = true
 #   KUBBI_CHECK_NO_RTT=1    -> undersampling=1 (ingen render-to-texture ved join)
 apply_check_overrides() {
     c="$1"
@@ -86,6 +91,12 @@ apply_check_overrides() {
     printf 'opengl_debug = true\n' >> "$c"
     if [ "${KUBBI_CHECK_WINDOWED:-0}" = "1" ]; then
         printf 'fullscreen = false\nwindow_maximized = false\nscreen_w = 540\nscreen_h = 1140\n' >> "$c"
+    fi
+    if [ "${KUBBI_CHECK_SMALLWIN:-0}" = "1" ]; then
+        printf 'fullscreen = false\nwindow_maximized = false\nscreen_w = 320\nscreen_h = 240\n' >> "$c"
+    fi
+    if [ "${KUBBI_CHECK_VSYNC:-0}" = "1" ]; then
+        printf 'vsync = true\n' >> "$c"
     fi
     if [ "${KUBBI_CHECK_NO_RTT:-0}" = "1" ]; then
         printf 'undersampling = 1\n' >> "$c"
@@ -277,8 +288,8 @@ if [ -z "${KUBBI_CHECK_KEEP_CONF:-}" ]; then
         cp /usr/share/harbour-voxelibre/minetest.conf "$USER_PATH/minetest.conf"
     fi
     apply_check_overrides "$USER_PATH/minetest.conf"
-    if [ "${KUBBI_CHECK_WINDOWED:-0}" = "1" ] || [ "${KUBBI_CHECK_NO_RTT:-0}" = "1" ]; then
-        echo "Test-overrides aktive: windowed=${KUBBI_CHECK_WINDOWED:-0} no_rtt=${KUBBI_CHECK_NO_RTT:-0}"
+    if [ "${KUBBI_CHECK_WINDOWED:-0}" = "1" ] || [ "${KUBBI_CHECK_SMALLWIN:-0}" = "1" ] || [ "${KUBBI_CHECK_VSYNC:-0}" = "1" ] || [ "${KUBBI_CHECK_NO_RTT:-0}" = "1" ] || [ "${KUBBI_CHECK_NULLDRV:-0}" = "1" ]; then
+        echo "Test-overrides aktive: windowed=${KUBBI_CHECK_WINDOWED:-0} smallwin=${KUBBI_CHECK_SMALLWIN:-0} vsync=${KUBBI_CHECK_VSYNC:-0} no_rtt=${KUBBI_CHECK_NO_RTT:-0} nulldrv=${KUBBI_CHECK_NULLDRV:-0}"
     fi
 fi
 # Sikr at der ALTID findes en læsbar conf — luanti fejler hårdt (exit 1) hvis
@@ -395,7 +406,7 @@ sidste=$(tail -n 5 "$DEBUG_TXT" 2>/dev/null)
     echo "Installeret: $INSTALLED"
     echo "Kørsel:      exit=$EXIT_KODE efter højst ${RUN_SECS}s (137=KILL efter tiden=kørte stabilt; dræbes med -9 fordi TERM kan crashe libhybris ved nedlukning; 134=SIGABRT; 139=SIGSEGV)"
     echo "Verden:      findes før=${HAS_WORLD} efter=${HAS_WORLD_POST} (migreret fra ~/.minetest: ${MIGRERET}), joinet: ${joined}"
-    echo "Overrides:   windowed=${KUBBI_CHECK_WINDOWED:-0} no_rtt=${KUBBI_CHECK_NO_RTT:-0} nulldrv=${KUBBI_CHECK_NULLDRV:-0} softgl=${KUBBI_SOFTGL:-0} keep_conf=${KUBBI_CHECK_KEEP_CONF:-0}"
+    echo "Overrides:   windowed=${KUBBI_CHECK_WINDOWED:-0} smallwin=${KUBBI_CHECK_SMALLWIN:-0} vsync=${KUBBI_CHECK_VSYNC:-0} no_rtt=${KUBBI_CHECK_NO_RTT:-0} nulldrv=${KUBBI_CHECK_NULLDRV:-0} softgl=${KUBBI_SOFTGL:-0} keep_conf=${KUBBI_CHECK_KEEP_CONF:-0}"
     echo
     echo "[1] Process overlevde hele kørslen ..... $s1"
     echo "[2] Ingen assertion/SIGABRT/SIGSEGV ... $s2"
@@ -488,13 +499,50 @@ if [ "$resultat" = "FAIL" ]; then
 fi
 
 # --- GLES2-probe (hvis engine-RPM'en shipper den): kan telefonen overhovedet
-# oprette GL-objekter i en frisk kontekst? ---
+# oprette GL-objekter i en frisk kontekst? Kører EFTER spillet, så proben ikke
+# selv optager en Mali AS-slot før spillet starter. ---
 if [ -x /usr/bin/kubbi-gles2-probe ]; then
     {
         echo
         echo "--- kubbi-gles2-probe (minimal GLES2 smoke test) ---"
-        SDL_VIDEODRIVER=wayland /usr/bin/kubbi-gles2-probe 2>&1 | head -n 20
+        SDL_VIDEODRIVER=wayland /usr/bin/kubbi-gles2-probe 2>&1 | head -n 30
     } >> "$RAPPORT"
+    # Probe-matrix: bisekt hvilken faktor der dræber Mali-contexten ved
+    # world-join i luanti (fullscreen/attrs/vsync/burst/RTT/frames). Én
+    # kompakt linje pr. mode; exit 139 = crash reproduceret i den mode.
+    if [ "${KUBBI_CHECK_PROBE_MATRIX:-1}" = "1" ] && \
+       SDL_VIDEODRIVER=wayland /usr/bin/kubbi-gles2-probe --modes 2>/dev/null | grep -q 'PROBE_MODES yes'; then
+        echo "[probe-matrix] kører modes (hver højst 12s) ..."
+        {
+            echo
+            echo "--- kubbi-gles2-probe MATRIX (én linje pr. mode; exit 139 = SIGSEGV reproduceret) ---"
+            run_probe_mode() {
+                # $1 = label, resten = env-assignments; output til fil så et
+                # hængende barn ikke holder en pipe åben efter kill -9
+                lbl="$1"; shift
+                tmpf="/tmp/kubbi-probe-mode.$$"
+                env SDL_VIDEODRIVER=wayland "$@" /usr/bin/kubbi-gles2-probe >"$tmpf" 2>&1 &
+                p=$!
+                i=0
+                while [ $i -lt 12 ] && kill -0 $p 2>/dev/null; do sleep 1; i=$((i+1)); done
+                kill -9 $p 2>/dev/null
+                wait $p 2>/dev/null
+                ec=$?
+                summary=$(grep -E 'mode:|ntex_done|frames_done|FIRSTFAIL|CTXDEAD|PROBE RESULT|FAIL Create' "$tmpf" 2>/dev/null | head -n 6 | tr '\n' ' | ')
+                rm -f "$tmpf"
+                printf '  %-14s exit=%-3s %s\n' "$lbl" "$ec" "$summary"
+            }
+            run_probe_mode base
+            run_probe_mode full        PROBE_LABEL=full        PROBE_FULLSCREEN=1 PROBE_HIDDEN=0 PROBE_HIGHDPI=1
+            run_probe_mode full_attrs  PROBE_LABEL=full_attrs  PROBE_FULLSCREEN=1 PROBE_HIDDEN=0 PROBE_HIGHDPI=1 PROBE_RGB=8 PROBE_ALPHA=0 PROBE_DEPTH=24 PROBE_STENCIL=0
+            run_probe_mode full_vsync  PROBE_LABEL=full_vsync  PROBE_FULLSCREEN=1 PROBE_HIDDEN=0 PROBE_HIGHDPI=1 PROBE_RGB=8 PROBE_ALPHA=0 PROBE_DEPTH=24 PROBE_STENCIL=0 PROBE_VSYNC=1
+            run_probe_mode burst       PROBE_LABEL=burst       PROBE_NTEX=2800
+            run_probe_mode full_burst  PROBE_LABEL=full_burst  PROBE_FULLSCREEN=1 PROBE_HIDDEN=0 PROBE_HIGHDPI=1 PROBE_RGB=8 PROBE_ALPHA=0 PROBE_DEPTH=24 PROBE_STENCIL=0 PROBE_NTEX=2800
+            run_probe_mode frames      PROBE_LABEL=frames      PROBE_FULLSCREEN=1 PROBE_HIDDEN=0 PROBE_HIGHDPI=1 PROBE_RGB=8 PROBE_ALPHA=0 PROBE_DEPTH=24 PROBE_STENCIL=0 PROBE_RTT=1 PROBE_SWAPS=30
+            run_probe_mode luanti_like PROBE_LABEL=luanti_like PROBE_FULLSCREEN=1 PROBE_HIDDEN=0 PROBE_HIGHDPI=1 PROBE_RGB=8 PROBE_ALPHA=0 PROBE_DEPTH=24 PROBE_STENCIL=0 PROBE_VSYNC=0 PROBE_NCTX=4 PROBE_NTEX=2800 PROBE_RTT=1 PROBE_SWAPS=30
+            run_probe_mode nctx4       PROBE_LABEL=nctx4       PROBE_NCTX=4 PROBE_SWAPS=5
+        } >> "$RAPPORT"
+    fi
 fi
 
 # --- Mali-linjer fra dmesg + debugfs (altid; root-frit først, så devel-su) ---

@@ -18,6 +18,9 @@ Source0:  https://github.com/luanti-org/luanti/archive/refs/tags/%{luanti_versio
 # Minimal SDL2+GLES2 smoke test shipped as /usr/bin/kubbi-gles2-probe:
 # checks on-device whether glGenTextures/glGenBuffers/FBO/draw/swap work at
 # all in a fresh context (they return 0 / crash in luanti at world join).
+# Env-driven modes (PROBE_FULLSCREEN/PROBE_W/H/PROBE_RGB/ALPHA/DEPTH/STENCIL/
+# PROBE_VSYNC/PROBE_NCTX/PROBE_NTEX/PROBE_RTT/PROBE_SWAPS) let one binary
+# bisect which factor kills the Mali context; `--modes` prints PROBE_MODES.
 # Staged into rpm/ by the CI workflows from packaging/.
 Source1:  kubbi-gles2-probe.c
 # Replace fatal assert(name != 0) in IrrlichtMt's texture cache with a
