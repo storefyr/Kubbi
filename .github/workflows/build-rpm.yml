@@ -159,8 +159,8 @@ jobs:
           rm -rf /tmp/rpmx && mkdir -p /tmp/rpmx
           (cd /tmp/rpmx && rpm2cpio "$RPM" | cpio -idm --quiet)
           readelf -h /tmp/rpmx/usr/share/kubbi-softgl/lib/libEGL.so.1 | grep -q "Machine:.*AArch64"
-          ls /tmp/rpmx/usr/share/kubbi-softgl/lib/dri/ | grep -qi swrast
-          echo "OK: softgl-RPM med Mesa libEGL (AArch64) + swrast_dri.so"
+          ls /tmp/rpmx/usr/share/kubbi-softgl/lib/ /tmp/rpmx/usr/share/kubbi-softgl/lib/dri/ 2>/dev/null | grep -qiE "gallium|swrast"
+          echo "OK: softgl-RPM med Mesa libEGL (AArch64) + swrast (libgallium/swrast_dri)"
       - uses: actions/upload-artifact@v4
         with:
           name: kubbi-softgl-rpm

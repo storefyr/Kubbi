@@ -38,6 +38,8 @@ AutoReqProv:    no
 BuildRequires:  mesa-llvmpipe-libEGL
 BuildRequires:  mesa-llvmpipe-libGLESv2
 BuildRequires:  mesa-llvmpipe-libglapi
+# swrast-driver: SFOS Mesa 24 ligger i libgallium-*.so (ikke swrast_dri.so)
+BuildRequires:  mesa-llvmpipe-dri-drivers
 
 %description
 Private bundle of the Sailfish OS Mesa llvmpipe libraries (libEGL, libGLESv2,
@@ -60,10 +62,11 @@ if ! ldd "%{_libdir}/libEGL.so.1" 2>/dev/null | grep -q glapi; then
     ldd "%{_libdir}/libEGL.so.1" >&2 || true
     exit 1
 fi
-# Guard: a swrast (llvmpipe) DRI driver must exist somewhere under libdir.
-SWRast="$(find "%{_libdir}" -name 'swrast_dri.so' 2>/dev/null | head -n 1)"
+# Guard: a swrast (llvmpipe) driver must exist under libdir. SFOS Mesa >= 24
+# ships it inside libgallium-*.so; older Mesa ships dri/swrast_dri.so.
+SWRast="$(find "%{_libdir}" \( -name 'libgallium-*.so' -o -name 'swrast_dri.so' \) 2>/dev/null | head -n 1)"
 if [ -z "$SWRast" ]; then
-    echo "ERROR: no swrast_dri.so under %{_libdir} — mesa-llvmpipe DRI drivers missing" >&2
+    echo "ERROR: no libgallium-*.so / swrast_dri.so under %{_libdir} — mesa-llvmpipe DRI drivers missing" >&2
     exit 1
 fi
 echo "swrast driver: $SWRast"
@@ -72,20 +75,22 @@ echo "swrast driver: $SWRast"
 D="%{buildroot}%{softgl_prefix}/lib"
 mkdir -p "$D" "$D/dri"
 # Core GL stack: copy every file matching the soname globs (symlink + real).
-for f in libEGL.so.1 libGLESv2.so.2 libGLESv1_CM.so.1 libGL.so.1 libglapi.so.0 libgbm.so.1; do
+for f in libEGL.so.1 libGLESv2.so.2 libGLESv1_CM.so.1 libGL.so.1 libglapi.so.0 libgbm.so.1 libgallium-*.so; do
     for p in "%{_libdir}/$f"*; do
         [ -e "$p" ] || continue
         cp -a "$p" "$D/"
     done
 done
-# DRI drivers (swrast_dri.so = llvmpipe) from wherever the target keeps them.
-DRI_DIR="$(dirname "$SWRast")"
-cp -a "$DRI_DIR/"*.so "$D/dri/" 2>/dev/null || true
+# DRI drivers: SFOS Mesa >= 24 keeps swrast inside libgallium-*.so (copied
+# above); older Mesa keeps dri/swrast_dri.so — copy both layouts if present.
+if [ -d "%{_libdir}/dri" ]; then cp -a "%{_libdir}/dri/"*.so "$D/dri/" 2>/dev/null || true; fi
+mkdir -p "$D/gbm"
+if [ -d "%{_libdir}/gbm" ]; then cp -a "%{_libdir}/gbm/"*.so "$D/gbm/" 2>/dev/null || true; fi
 # Runtime dependencies of the bundled libs that are NOT part of the SFOS base
 # system (libLLVM for llvmpipe, libdrm, libexpat, libffi, ...): bundle them
 # too, otherwise the bundle is not self-contained on the phone.
 BASIC='ld-linux|libc\.so|libm\.so|libmvec|libpthread|libdl\.|librt\.|libgcc_s|libstdc\+\+|libz\.so|libresolv|libutil\.|libhybris'
-for lib in "$D"/libEGL.so.1* "$D"/libGL.so.1* "$D"/libGLESv2.so.2* "$D"/libGLESv1_CM.so.1* "$D"/libglapi.so.0* "$D"/dri/*.so; do
+for lib in "$D"/libEGL.so.1* "$D"/libGL.so.1* "$D"/libGLESv2.so.2* "$D"/libGLESv1_CM.so.1* "$D"/libglapi.so.0* "$D"/libgallium-*.so "$D"/dri/*.so "$D"/gbm/*.so; do
     [ -e "$lib" ] || continue
     ldd "$lib" 2>/dev/null | awk '/=> \// {print $3} /^\// {print $1}' \
         | grep -E '^/usr/lib(64)?/' | grep -vE "$BASIC" | sort -u \
@@ -94,9 +99,9 @@ for lib in "$D"/libEGL.so.1* "$D"/libGL.so.1* "$D"/libGLESv2.so.2* "$D"/libGLESv
             cp -L "$dep" "$D/" || true
         done
 done
-# Sanity: the bundle must now contain EGL + a swrast driver.
+# Sanity: the bundle must now contain EGL + a swrast driver (libgallium or swrast_dri).
 test -e "$D/libEGL.so.1"
-ls "$D/dri/" | grep -qi swrast
+ls "$D" "$D/dri" 2>/dev/null | grep -qiE 'gallium|swrast' 
 du -sh "%{buildroot}%{softgl_prefix}"
 
 %files
