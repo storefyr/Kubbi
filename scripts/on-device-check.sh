@@ -81,11 +81,19 @@ fetch() {
 #   KUBBI_CHECK_NO_RTT=1    -> undersampling=1 (ingen render-to-texture ved join)
 apply_check_overrides() {
     c="$1"
+    # Log GL-fejl (glGetError) i kørselsloggen — viser præcis hvilket GL-kald
+    # der fejler før "texture not created".
+    printf 'opengl_debug = true\n' >> "$c"
     if [ "${KUBBI_CHECK_WINDOWED:-0}" = "1" ]; then
         printf 'fullscreen = false\nwindow_maximized = false\nscreen_w = 540\nscreen_h = 1140\n' >> "$c"
     fi
     if [ "${KUBBI_CHECK_NO_RTT:-0}" = "1" ]; then
         printf 'undersampling = 1\n' >> "$c"
+    fi
+    # KUBBI_CHECK_NULLDRV=1 -> video_driver=null (ingen GL overhovedet):
+    # hvis det overlever, er crash 100% i GL/vendor-stakken, ikke i motorens logik.
+    if [ "${KUBBI_CHECK_NULLDRV:-0}" = "1" ]; then
+        printf 'video_driver = null\n' >> "$c"
     fi
     return 0
 }
@@ -387,7 +395,7 @@ sidste=$(tail -n 5 "$DEBUG_TXT" 2>/dev/null)
     echo "Installeret: $INSTALLED"
     echo "Kørsel:      exit=$EXIT_KODE efter højst ${RUN_SECS}s (137=KILL efter tiden=kørte stabilt; dræbes med -9 fordi TERM kan crashe libhybris ved nedlukning; 134=SIGABRT; 139=SIGSEGV)"
     echo "Verden:      findes før=${HAS_WORLD} efter=${HAS_WORLD_POST} (migreret fra ~/.minetest: ${MIGRERET}), joinet: ${joined}"
-    echo "Overrides:   windowed=${KUBBI_CHECK_WINDOWED:-0} no_rtt=${KUBBI_CHECK_NO_RTT:-0} softgl=${KUBBI_SOFTGL:-0} keep_conf=${KUBBI_CHECK_KEEP_CONF:-0}"
+    echo "Overrides:   windowed=${KUBBI_CHECK_WINDOWED:-0} no_rtt=${KUBBI_CHECK_NO_RTT:-0} nulldrv=${KUBBI_CHECK_NULLDRV:-0} softgl=${KUBBI_SOFTGL:-0} keep_conf=${KUBBI_CHECK_KEEP_CONF:-0}"
     echo
     echo "[1] Process overlevde hele kørslen ..... $s1"
     echo "[2] Ingen assertion/SIGABRT/SIGSEGV ... $s2"
@@ -465,8 +473,13 @@ if [ "$resultat" = "FAIL" ]; then
         echo "--- run-log omkring første 'texture not created' ---"
         n=$(grep -m1 -n 'texture not created' "$RUN_LOG" 2>/dev/null | cut -d: -f1)
         if [ -n "$n" ] && [ "$n" -gt 1 ]; then
-            lo=$(( n > 8 ? n - 8 : 1 ))
+            lo=$(( n > 12 ? n - 12 : 1 ))
             sed -n "${lo},${n}p" "$RUN_LOG" 2>/dev/null
+        fi
+        echo "--- GL-fejl (opengl_debug) omkring første 'texture not created' ---"
+        if [ -n "$n" ] && [ "$n" -gt 1 ]; then
+            lo=$(( n > 20 ? n - 20 : 1 ))
+            sed -n "${lo},${n}p" "$RUN_LOG" 2>/dev/null | grep -iE 'GL:|ERROR|WARNING' | head -n 20
         fi
         echo "--- run-log head/tail ---"
         head -n 2 "$RUN_LOG" 2>/dev/null
@@ -474,19 +487,22 @@ if [ "$resultat" = "FAIL" ]; then
     } >> "$RAPPORT"
 fi
 
-# --- Mali-linjer fra dmesg (altid; root-frit først, så devel-su) ---
+# --- Mali-linjer fra dmesg + debugfs (altid; root-frit først, så devel-su) ---
 trap 'echo; echo "Afbrudt — rapport ligger allerede i $RAPPORT"; exit 130' INT
 echo "[5/5] Henter Mali-linjer fra dmesg (tast kodeord hvis spurgt; Ctrl+C = spring over) ..."
-mali=$(dmesg 2>/dev/null | grep -i mali | tail -n 10)
+mali=$(dmesg 2>/dev/null | grep -iE 'mali|fault|hang|reset' | tail -n 15)
 if [ -z "$mali" ]; then
-    mali=$(devel-su dmesg 2>/dev/null | grep -i mali | tail -n 25) || mali=""
+    mali=$(devel-su dmesg 2>/dev/null | grep -iE 'mali|fault|hang|reset' | tail -n 40) || mali=""
 fi
-trap - INT
 {
     echo
     echo "--- Mali-linjer fra dmesg ---"
     if [ -n "$mali" ]; then echo "$mali"; else echo "(ingen — dmesg ikke læsbar uden root)"; fi
+    echo
+    echo "--- Mali boot-log + debugfs (root: AS-slots, contexts, memory) ---"
+    devel-su sh -c 'dmesg 2>/dev/null | grep -i mali | head -n 12; echo "--- debugfs ---"; ls /sys/kernel/debug/mali0/ 2>/dev/null; for f in /sys/kernel/debug/mali0/*; do [ -f "$f" ] && { echo "== $f"; head -n 6 "$f" 2>/dev/null; }; done 2>/dev/null | head -n 50' 2>/dev/null || echo "(kunne ikke hente debugfs)"
 } >> "$RAPPORT"
+trap - INT
 
 echo
 echo "=== KOPIÉR FRA HER (kopiér blokken ind i chat/PR/issue) ==="
