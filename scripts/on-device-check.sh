@@ -237,6 +237,10 @@ fi
 # Config: test releasen som den shipper — brug frisk default fra pakken.
 # Eksisterende minetest.conf back'es op og gendannes efter kørslen.
 # (KEEP_CONF=1: brug eksisterende conf som den er, ingen overrides.)
+# Sørg for at user-path findes FØR conf seedes (frisk sti ved isolationstest
+# med KUBBI_CHECK_USER_PATH — ellers fejler cp, og luanti dør med exit 1
+# fordi --config peger på en ulæselig fil).
+mkdir -p "$USER_PATH" 2>/dev/null || true
 CONF_BAK=""
 if [ -z "${KUBBI_CHECK_KEEP_CONF:-}" ]; then
     if [ -f "$USER_PATH/minetest.conf" ]; then
@@ -250,6 +254,18 @@ if [ -z "${KUBBI_CHECK_KEEP_CONF:-}" ]; then
     if [ "${KUBBI_CHECK_WINDOWED:-0}" = "1" ] || [ "${KUBBI_CHECK_NO_RTT:-0}" = "1" ]; then
         echo "Test-overrides aktive: windowed=${KUBBI_CHECK_WINDOWED:-0} no_rtt=${KUBBI_CHECK_NO_RTT:-0}"
     fi
+fi
+# Sikr at der ALTID findes en læsbar conf — luanti fejler hårdt (exit 1) hvis
+# --config peger på en fil der ikke kan læses.
+if [ ! -f "$USER_PATH/minetest.conf" ]; then
+    if [ -f /usr/share/harbour-voxelibre/minetest.conf ]; then
+        cp /usr/share/harbour-voxelibre/minetest.conf "$USER_PATH/minetest.conf" 2>/dev/null || true
+    fi
+fi
+if [ ! -f "$USER_PATH/minetest.conf" ]; then
+    printf 'video_driver = ogles2\nfullscreen = true\n' > "$USER_PATH/minetest.conf"
+    apply_check_overrides "$USER_PATH/minetest.conf"
+    echo "ADVARSEL: seedede minimal minetest.conf i $USER_PATH"
 fi
 
 # Gammel debug.txt væk, så analysen kun ser denne kørsel.
@@ -315,7 +331,9 @@ if [ -n "$CONF_BAK" ]; then
 fi
 
 echo "[5/5] Analyserer debug.txt ..."
-[ -f "$DEBUG_TXT" ] || DEBUG_TXT="$HOME/.minetest/debug.txt"
+# Fald tilbage til den rå kørselslog (samme indhold som debug.txt) — ALDRIG til
+# en muligvis forældet debug.txt fra en anden/sti (~/.minetest).
+[ -f "$DEBUG_TXT" ] || DEBUG_TXT="$RUN_LOG"
 crash=$(grep -Eic 'assertion|Forudsætningen|SIGABRT|SIGSEGV|Segmentation fault|[Aa]borted|core dumped' "$DEBUG_TXT" 2>/dev/null)
 crash=${crash:-0}
 texfail=$(grep -c 'texture not created' "$DEBUG_TXT" 2>/dev/null)
