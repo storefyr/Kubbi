@@ -100,6 +100,13 @@ sed -i 's|assert(hwidx->Vbo.exists());|if (!hwidx->Vbo.exists()) return; /* Sail
 sed -i 's|assert(QuadIndexVBO.exists());|if (!QuadIndexVBO.exists()) return; /* Sailfish */|' irr/src/OpenGL/Driver.cpp
 sed -i 's|assert(6 \* drawCount \* sizeof(u16) <= QuadIndexVBO.getSize());|if (6 * drawCount * sizeof(u16) > QuadIndexVBO.getSize()) return; /* Sailfish: quad VBO missing */|' irr/src/OpenGL/Driver.cpp
 grep -q 'VBO alloc failed' irr/src/OpenGL/Driver.cpp || { echo 'ERROR: VBO draw guards not applied' >&2; exit 1; }
+# Cap the per-frame texture-upload burst: TextureSource::processQueue()
+# drains the whole queue at once (~2800 glGenTextures+glTexImage2D in one
+# burst on world join), which floods the Mali command stream and kills the
+# GL context mid-burst (SIGSEGV in libhybris afterwards). Spread it over
+# frames instead; processQueues() runs every frame.
+sed -i 's|while (!m_get_texture_queue.empty()) {|u32 sfl_batch = 0; while (!m_get_texture_queue.empty()) { if (++sfl_batch > 64) break; /* Sailfish: cap texture-upload burst per frame */|' src/client/texturesource.cpp
+grep -q 'sfl_batch' src/client/texturesource.cpp || { echo 'ERROR: texture burst cap not applied' >&2; exit 1; }
 # Also neutralize ALL remaining asserts in IrrlichtMt's sources (e.g.
 # COpenGL3DriverBase::drawBuffers asserting hwvert->Vbo.exists()): when the
 # Mali GPU under libhybris runs out of address space, glGenBuffers /
