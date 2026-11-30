@@ -51,6 +51,17 @@ curl -fsSL https://raw.githubusercontent.com/storefyr/Kubbi/main/scripts/install
 curl -fsSL https://raw.githubusercontent.com/storefyr/Kubbi/main/scripts/on-device-check.sh | sh
 ```
 
+# Isolation test (engine vs. game content): run Luanti's built-in devtest
+# game (shipped in the engine RPM since v0.1.9) in a FRESH user path so the
+# existing VoxeLibre world is not involved:
+#   curl -fsSL https://raw.githubusercontent.com/storefyr/Kubbi/main/scripts/on-device-check.sh -o /tmp/kubbi-check.sh && \
+#     KUBBI_CHECK_GAMEID=devtest KUBBI_CHECK_USER_PATH=/tmp/kubbi-devtest sh /tmp/kubbi-check.sh v0.1.9
+# devtest PASS + voxelibre FAIL => the game content volume (textures/mods) is
+# the trigger; devtest FAIL too => the engine/GL stack on the phone is.
+# On FAIL the check automatically runs gdb (signal, faulting instruction,
+# registers, `info symbol`, backtrace resolved to module+offset via mappings)
+# and appends Mali dmesg lines to the report.
+
 The scripts re-exec themselves with stdin from `/dev/tty`, so `devel-su` can
 still ask for the password even when piped (`curl | sh`); if the piped copy
 was truncated by a bad connection, the script re-downloads a complete copy

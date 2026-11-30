@@ -31,7 +31,18 @@
 #
 # Miljøvariabler: RUN_SECS (default 40), KUBBI_BRANCH,
 # KUBBI_CHECK_KEEP_CONF=1 (brug eksisterende minetest.conf i stedet for den
-# friske default fra pakken — ellers back'es den op og gendannes bagefter).
+# friske default fra pakken — ellers back'es den op og gendannes bagefter),
+# KUBBI_CHECK_WINDOWED=1 / KUBBI_CHECK_NO_RTT=1 (test-overrides),
+# KUBBI_SOFTGL=1 (kræver scripts/softgl-setup.sh kørt først).
+#
+# Isolationstest (motor vs. indhold): kør devtest (Luantis indbyggede
+# test-spil, følger med i engine-RPM'en siden v0.1.9) i en FRISK user-path,
+# så den eksisterende VoxeLibre-verden ikke hænger ved:
+#   curl -fsSL <samme URL> -o /tmp/kubbi-check.sh && \
+#     KUBBI_CHECK_GAMEID=devtest KUBBI_CHECK_USER_PATH=/tmp/kubbi-devtest \
+#     sh /tmp/kubbi-check.sh v0.1.9
+# devtest PASS + voxelibre FAIL => indholdets volumen (teksturer/mods) er
+# synderen. devtest FAIL også => motor/GL-stakken på telefonen.
 # ============================================================================
 set -u
 # Ingen core dumps (de fylder /tmp på telefonen) — jf. Malmfeida-erfaring.
@@ -43,7 +54,7 @@ SELF_PATH="scripts/on-device-check.sh"
 TRY_REFS="${KUBBI_BRANCH:-} main vibe/voxelibre-sailfish-02fdb3"
 RUN_SECS="${RUN_SECS:-40}"
 GAMEID="${KUBBI_CHECK_GAMEID:-voxelibre}"
-USER_PATH="$HOME/.local/share/luanti"
+USER_PATH="${KUBBI_CHECK_USER_PATH:-$HOME/.local/share/luanti}"
 DEBUG_TXT="$USER_PATH/debug.txt"
 RUN_LOG=/tmp/voxelibre-check-run.log
 RAPPORT=/tmp/voxelibre-check-rapport.txt
@@ -77,6 +88,34 @@ apply_check_overrides() {
         printf 'undersampling = 1\n' >> "$c"
     fi
     return 0
+}
+
+# Oversætter adresser i en gdb-bt til "modul + offset" vha. 'info proc mappings',
+# så vi kan se præcis hvilken .so (og hvor langt inde i den) der crasher —
+# også når gdb's frame-unwinding gennem vendor-blob'en giver ugyldige adresser.
+resolve_frames() {
+    glog="$1"
+    mapf="/tmp/kubbi-mappings.$$"
+    awk '$1 ~ /^0x[0-9a-fA-F]+$/ && $2 ~ /^0x[0-9a-fA-F]+$/ {
+        obj = $NF
+        if (obj !~ /^\// && obj !~ /^\[/) obj = "(anon)"
+        print $1, $2, obj
+    }' "$glog" > "$mapf" 2>/dev/null
+    {
+        grep -E '^#[0-9]+ +0x[0-9a-fA-F]+' "$glog" 2>/dev/null
+        grep -E '^=> +0x[0-9a-fA-F]+' "$glog" 2>/dev/null | sed -E 's/^=> (0x[0-9a-fA-F]+):.*/#pc \1/'
+    } | while read -r nr addr rest; do
+        res="(umappet)"
+        aa=$((addr))
+        while read -r s e obj; do
+            if [ "$aa" -ge "$((s))" ] && [ "$aa" -lt "$((e))" ]; then
+                res="$obj + $(printf '0x%x' $((aa - s)))"
+                break
+            fi
+        done < "$mapf"
+        echo "$nr $addr -> $res"
+    done
+    rm -f "$mapf"
 }
 
 # Bootstrap til én-linjes-kørsel (curl ... | sh): se install.sh for detaljer.
@@ -179,9 +218,11 @@ else
     exit 1
 fi
 
-# Verden: migrer fra gammel ~/.minetest hvis den nye sti ikke har worlds endnu.
+# Verden: migrer fra gammel ~/.minetest hvis den nye sti ikke har worlds endnu
+# (kun ved default user-path — ved isolations-test i frisk sti vil vi IKKE
+# have gamle voxelibre-worlds med).
 MIGRERET=nej
-if [ -d "$HOME/.minetest/worlds" ] && [ ! -d "$USER_PATH/worlds" ]; then
+if [ "$USER_PATH" = "$HOME/.local/share/luanti" ] && [ -d "$HOME/.minetest/worlds" ] && [ ! -d "$USER_PATH/worlds" ]; then
     mkdir -p "$USER_PATH"
     if cp -r "$HOME/.minetest/worlds" "$USER_PATH/" 2>/dev/null; then
         MIGRERET=ja
@@ -262,6 +303,12 @@ fi
 wait "$PID" 2>/dev/null
 EXIT_KODE=$?
 
+# Verden kan være oprettet under kørslen (auto-created default world ved --go)
+HAS_WORLD_POST=nej
+if [ -n "$(ls -A "$USER_PATH/worlds" 2>/dev/null)" ]; then
+    HAS_WORLD_POST=ja
+fi
+
 # Gendan config-backup.
 if [ -n "$CONF_BAK" ]; then
     mv "$CONF_BAK" "$USER_PATH/minetest.conf"
@@ -279,7 +326,7 @@ if grep -qE 'joins game|TOCLIENT_MOVE_PLAYER|World created|Automatically selecti
 fi
 
 if [ "$ALIVE" = ja ] && [ "$EXIT_KODE" != "134" ] && [ "$EXIT_KODE" != "139" ] && [ "$crash" -eq 0 ] \
-   && { [ "$joined" = ja ] || [ "$HAS_WORLD" = nej ]; }; then
+   && { [ "$joined" = ja ] || { [ "$HAS_WORLD" = nej ] && [ "$HAS_WORLD_POST" = nej ]; } }; then
     resultat=PASS
 else
     resultat=FAIL
@@ -287,7 +334,7 @@ fi
 
 if [ "$ALIVE" = ja ]; then s1="OK (levede efter ${RUN_SECS}s, exit=$EXIT_KODE ved dræb)"; else s1="FEJL — døde før tiden (exit=$EXIT_KODE)"; fi
 if [ "$crash" -eq 0 ]; then s2="OK (0 fundet)"; else s2="CRASH-markører fundet: $crash"; fi
-if [ "$HAS_WORLD" = nej ]; then s3="sprunget over (ingen verden at joine)"; elif [ "$joined" = ja ]; then s3="OK"; else s3="FEJL — verden blev ikke joinet"; fi
+if [ "$HAS_WORLD" = nej ] && [ "$HAS_WORLD_POST" = nej ]; then s3="sprunget over (ingen verden oprettet)"; elif [ "$joined" = ja ]; then s3="OK"; else s3="FEJL — verden blev ikke joinet"; fi
 
 sidste=$(tail -n 5 "$DEBUG_TXT" 2>/dev/null)
 
@@ -300,9 +347,10 @@ sidste=$(tail -n 5 "$DEBUG_TXT" 2>/dev/null)
     echo "Dato:        $(date '+%Y-%m-%d %H:%M:%S')"
     echo "RPMs:        $ENGINE_NAME + $GAME_NAME"
     echo "Spil:        $GAMEID"
+    echo "User path:   $USER_PATH"
     echo "Installeret: $INSTALLED"
     echo "Kørsel:      exit=$EXIT_KODE efter højst ${RUN_SECS}s (137=KILL efter tiden=kørte stabilt; dræbes med -9 fordi TERM kan crashe libhybris ved nedlukning; 134=SIGABRT; 139=SIGSEGV)"
-    echo "Verden:      findes=${HAS_WORLD} (migreret fra ~/.minetest: ${MIGRERET}), joinet: ${joined}"
+    echo "Verden:      findes før=${HAS_WORLD} efter=${HAS_WORLD_POST} (migreret fra ~/.minetest: ${MIGRERET}), joinet: ${joined}"
     echo "Overrides:   windowed=${KUBBI_CHECK_WINDOWED:-0} no_rtt=${KUBBI_CHECK_NO_RTT:-0} softgl=${KUBBI_SOFTGL:-0} keep_conf=${KUBBI_CHECK_KEEP_CONF:-0}"
     echo
     echo "[1] Process overlevde hele kørslen ..... $s1"
@@ -340,7 +388,8 @@ if [ "$resultat" = "FAIL" ]; then
         apply_check_overrides /tmp/minetest-gdb.conf
         export MINETEST_USER_PATH="$USER_PATH"
         export SDL_VIDEODRIVER=wayland
-        gdb -batch -ex 'set pagination off' -ex run -ex 'x/i $pc' -ex 'info proc mappings' -ex 'bt 25' \
+        gdb -batch -ex 'set pagination off' -ex run -ex 'x/i $pc' -ex 'x/8i $pc-16' \
+            -ex 'info symbol $pc' -ex 'info registers' -ex 'info proc mappings' -ex 'bt 25' \
             --args /usr/bin/luanti --gameid "$GAMEID" --config /tmp/minetest-gdb.conf --go \
             > /tmp/voxelibre-gdb.log 2>&1 &
         GPID=$!
@@ -354,8 +403,10 @@ if [ "$resultat" = "FAIL" ]; then
         wait "$GPID" 2>/dev/null
         {
             echo
-            echo "--- gdb ved crash: signal / faultende instruction / bt ---"
-            grep -E 'received signal|=>|#[0-9]+ ' /tmp/voxelibre-gdb.log 2>/dev/null | head -n 35
+            echo "--- gdb ved crash: signal / instruction / registre / symbol / bt ---"
+            grep -E 'received signal|=>|in section|^x[0-9]+ +0x|^pc +0x|#[0-9]+ ' /tmp/voxelibre-gdb.log 2>/dev/null | head -n 70
+            echo "-- bt med modul+offset (fra mappings) --"
+            resolve_frames /tmp/voxelibre-gdb.log
             echo "-- mappings (hybris/EGL/GLES/mali/luanti) --"
             grep -iE 'libhybris|libEGL|libGLES|mali|luanti' /tmp/voxelibre-gdb.log 2>/dev/null | head -n 20
         } >> "$RAPPORT"
