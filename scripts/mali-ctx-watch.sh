@@ -86,7 +86,7 @@ PID=$!
 # ikke læse kodeordet): ctx + active_groups pr. sekund i $SECS sekunder.
 rm -f "$SAMPLES"
 echo "Sampler ctx/active_groups i ${SECS}s (root — tast kodeord når du bliver spurgt) ..."
-devel-su sh -c "i=0; while [ \$i -lt $SECS ]; do sleep 1; i=\$((i+1)); echo \"--- t=\${i}s ---\" >> $SAMPLES; cat /sys/kernel/debug/mali0/ctx >> $SAMPLES 2>/dev/null; cat /sys/kernel/debug/mali0/active_groups >> $SAMPLES 2>/dev/null; done"
+devel-su sh -c "i=0; while [ \$i -lt $SECS ]; do sleep 1; i=\$((i+1)); echo \"--- t=\${i}s ---\" >> $SAMPLES; ls /sys/kernel/debug/mali0/ctx/ >> $SAMPLES 2>/dev/null; cat /sys/kernel/debug/mali0/ctx/* >> $SAMPLES 2>/dev/null; echo '[gpu_memory]' >> $SAMPLES; head -n 8 /sys/kernel/debug/mali0/gpu_memory >> $SAMPLES 2>/dev/null; cat /sys/kernel/debug/mali0/active_groups >> $SAMPLES 2>/dev/null; done"
 
 if kill -0 "$PID" 2>/dev/null; then
     echo "luanti kørte stadig efter ${SECS}s (ingen crash i vinduet) — dræber med -9"
