@@ -23,7 +23,7 @@ Source0:  https://github.com/luanti-org/luanti/archive/refs/tags/%{luanti_versio
 # bisect which factor kills the Mali context; `--modes` prints PROBE_MODES.
 # Staged into rpm/ by the CI workflows from packaging/.
 Source1:  kubbi-gles2-probe.c
-# LD_PRELOAD GL/EGL call-tracer shipped as %{_libdir}/kubbi-gltrace.so:
+# LD_PRELOAD GL/EGL call-tracer shipped as libdir/kubbi-gltrace.so:
 # logs every GL/EGL call (incl. via SDL_GL_GetProcAddress overrides) so the
 # on-device check can see WHICH call enters the Mali vendor blob and SIGSEGVs
 # at world join. Staged into rpm/ by the CI workflows from packaging/.
@@ -173,7 +173,7 @@ grep -q 'SFL_ASSERT' irr/src/OpenGL/Driver.cpp || { echo 'ERROR: Driver.cpp asse
 # Build the standalone GLES2 probe (uses only SDL2 + GLESv2, no engine code).
 gcc -O2 -Wall -o kubbi-gles2-probe "%{SOURCE1}" $(pkg-config --cflags --libs sdl2) -lGLESv2
 # Build the LD_PRELOAD GL/EGL call tracer.
-gcc -O2 -Wall -shared -fPIC -o kubbi-gltrace.so "%{SOURCE2}" -ldl
+gcc -O2 -Wall -shared -fPIC -o kubbi-gltrace.so "%{SOURCE2}" $(pkg-config --cflags sdl2) -ldl
 
 %install
 cd luanti-%{luanti_version}
