@@ -118,6 +118,15 @@ resolve_frames() {
     rm -f "$mapf"
 }
 
+# Kør gdb 'info symbol' + disassemble på en opløst "fil + offset"-lokation
+# (virker på strippede libs via dynsym — ingen debuginfo nødvendig).
+disasm_at() {
+    f="$1"; off="$2"
+    [ -r "$f" ] || return 0
+    gdb -batch -ex "file $f" -ex "info symbol $off" \
+        -ex "disassemble $((off-0x20)),$((off+0x10))" 2>/dev/null | head -n 30
+}
+
 # Bootstrap til én-linjes-kørsel (curl ... | sh): se install.sh for detaljer.
 # Henter en KOMPLET kopi (EOF-markør tjekkes) og re-exec'er med /dev/tty.
 if [ ! -t 0 ] && [ -z "${KUBBI_REEXEC:-}" ]; then
@@ -433,7 +442,19 @@ if [ "$resultat" = "FAIL" ]; then
             echo "--- gdb ved crash: signal / instruction / registre / symbol / bt ---"
             grep -E 'received signal|=>|in section|^x[0-9]+ +0x|^pc +0x|#[0-9]+ ' /tmp/voxelibre-gdb.log 2>/dev/null | head -n 70
             echo "-- bt med modul+offset (fra mappings) --"
-            resolve_frames /tmp/voxelibre-gdb.log
+            resolve_frames /tmp/voxelibre-gdb.log | tee /tmp/kubbi-frames.$$
+            echo "-- symbol + disasm ved crash-frames #0/#1 (gdb på selve filen) --"
+            grep -E '^#[01] ' /tmp/kubbi-frames.$$ 2>/dev/null | while read -r nr addr arrow loc; do
+                case "$loc" in
+                    *" + 0x"*)
+                        f=${loc% + *}; off=${loc##* + }
+                        case "$f" in
+                            /*) echo "== $nr $f + $off =="; disasm_at "$f" "$off" ;;
+                        esac
+                        ;;
+                esac
+            done
+            rm -f /tmp/kubbi-frames.$$
             echo "-- mappings (hybris/EGL/GLES/mali/luanti) --"
             grep -iE 'libhybris|libEGL|libGLES|mali|luanti' /tmp/voxelibre-gdb.log 2>/dev/null | head -n 20
         } >> "$RAPPORT"
