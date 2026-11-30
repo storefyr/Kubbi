@@ -29,7 +29,7 @@ Summary:        Mesa llvmpipe software-GL runtime (private bundle) for Sailfish 
 License:        MIT
 URL:            https://github.com/storefyr/Kubbi
 # No automatic requires: the bundled libs must not pull system packages;
-# everything needed beyond the SFOS base is bundled in %install.
+# everything needed beyond the SFOS base is bundled during the install step.
 AutoReqProv:    no
 
 BuildRequires:  mesa-llvmpipe-libEGL
