@@ -9,18 +9,17 @@ jobs:
     steps:
       - name: Pull SDK image
         run: docker pull ghcr.io/r1tschy/sailfishos-platform-sdk:5.1.0.11-aarch64
-      - name: Extract libhybris runtime libs from target rootfs
+      - name: Find and extract all libhybris libs from target rootfs
         run: |
           mkdir -p /tmp/hybris-out
           docker run --rm -v /tmp/hybris-out:/out ghcr.io/r1tschy/sailfishos-platform-sdk:5.1.0.11-aarch64 sh -c '
             T=$(ls -d /srv/mer/targets/SailfishOS-* | head -n1)
             echo "target: $T"
-            for f in libhybris-common.so.1.0.0 libhybris-eglplatformcommon.so.1.0.0 libhybris-platformcommon.so.1.0.0 libEGL.so.1.0.0 libGLESv2.so.2.0.0; do
-              cp "$T/usr/lib64/$f" /out/ 2>/dev/null || echo "missing $f"
+            find "$T" \( -name "*hybris*" -o -name "q.so" -o -name "eglplatform*" -o -name "libwayland-egl*" \) -type f 2>/dev/null | sort | tee /tmp/list.txt | head -60
+            find "$T" \( -name "*hybris*" -o -name "q.so" -o -name "eglplatform*" -o -name "libwayland-egl*" \) -type f 2>/dev/null | while read -r f; do
+              base=$(basename "$f")
+              cp "$f" "/out/$base" 2>/dev/null || echo "cp failed: $f"
             done
-            cp "$T/usr/lib64/libhybris/linker/q.so" /out/ 2>/dev/null || echo "missing q.so"
-            cp "$T/usr/lib64/libhybris/eglplatform_wayland.so" /out/ 2>/dev/null || echo "missing eglplatform_wayland.so"
-            cp "$T/usr/lib64/libhybris/libwayland-egl.so" /out/ 2>/dev/null || true
             ls -la /out
           '
       - name: Upload artifact
